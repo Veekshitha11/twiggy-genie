@@ -15,3 +15,9 @@ Move catalog reads to PostgreSQL, then add user profiles and commerce operations
 ## PostgreSQL catalog
 
 Express uses a small server-side pg pool when credentials are configured. The twiggy schema holds restaurants and dishes linked by restaurant_id. Row-level security is enabled with no browser policies. The seed runs with the project owner connection. Use a separate least-privilege role for production reads before deployment. Spice level accepts 0 through 5 because the source includes zero. Tests use embedded PostgreSQL (PGlite) without hosted credentials.
+
+## Authentication and profile ownership
+
+Express manages credentials in the private twiggy schema on Supabase PostgreSQL. Passwords use scrypt with a random salt. Only a SHA-256 digest of each random 256-bit session token is stored. Logout deletes the session and the server checks expiry on every authenticated request. The browser uses a SameSite Strict HttpOnly cookie. An explicit bearer header takes precedence.
+
+Profile queries derive user_id from the session. Account, preferences and initial session are created in one SQL statement. The database owner bypasses RLS, so API ownership checks are essential. Local integration tests use disposable PostgreSQL. Before scaling, add shared rate limits, expired session and evaluation account cleanup, email verification and password recovery.

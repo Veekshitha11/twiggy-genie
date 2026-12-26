@@ -29,3 +29,24 @@ Copy .env.example to .env if missing. Enter the host alone, the full postgres.PR
 Run `npm run db:seed` to create the twiggy schema and insert the catalog in one transaction. Existing IDs are skipped. In the Supabase Table Editor select the twiggy schema. Expect 120 restaurants and 3,000 dishes.
 
 Restart `npm run dev`. Check the X-Catalog-Source response header on /api/catalog/summary for postgres. Without database settings the server uses JSON for local development. Configured database failures return HTTP 503.
+
+## Accounts
+
+After db:seed run `npm run db:auth` once per database. Start the server and choose Create account. Passwords must be 12–256 characters. Sign in with email and password. The browser uses a 24-hour HttpOnly cookie. Set NODE_ENV=production and serve over HTTPS in deployment.
+
+- POST /api/auth/signup accepts email, password and a nested profile object.
+- POST /api/auth/login accepts email and password. Both endpoints return a token and set the browser cookie.
+- GET /api/profile reads the current profile. PUT /api/profile replaces it with city, address, diet, allergens and budget in rupees.
+- POST /api/auth/logout accepts an empty JSON object and revokes the current session.
+
+### Evaluation access
+
+Run this in PowerShell with the app running. Each request creates a fresh test account. Keep the token private.
+
+```powershell
+$body = '{"diet":"veg","allergens":["peanut"],"city":"Pune","budget":500}'
+$session = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/api/eval/token -ContentType application/json -Body $body
+Invoke-RestMethod http://127.0.0.1:3000/api/profile -Headers @{Authorization="Bearer $($session.token)"}
+```
+
+MCP integration is pending. Evaluation accounts have no login password. The public evaluation route is intended for the challenge environment.

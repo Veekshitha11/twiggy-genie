@@ -5,3 +5,17 @@ body {
   color: #183d32;
   font-family: system-ui, sans-serif;
 }
+
+.account label { font-weight: 600; font-size: .9rem; }
+.account :is(input,select) {
+  width: 100%;
+  display: block;
+  background: #fafaf7;
+  margin-top: .4rem;
+  border: 1px solid #cad4cd;
+  border-radius: .7rem;
+  padding: .8rem;
+  font-size: 1rem;
+  font-weight: 400;
+}
+.account :is(input,select):focus { outline: 2px solid #b74713; }

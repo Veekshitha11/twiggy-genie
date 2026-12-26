@@ -1,3 +1,4 @@
+import { accounts } from './auth.js'
 import express from 'express'
 import { connectPool } from './db.js'
 import { summary as databaseSummary } from './catalog.js'
@@ -29,4 +30,5 @@ app.get('/api/catalog/summary', async (req, res) => {
     res.status(503).json({ error: 'Catalog unavailable. Check database setup.' })
   }
 })
+app.use('/api', accounts(pool))
 app.use('/api', (req, res) => res.status(404).json({ error: 'Unknown endpoint' }))
