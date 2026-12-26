@@ -33,3 +33,9 @@ Travel minutes = ceil(Haversine distance in km × 60 / 20). Dish ETA adds prep_m
 server/orders.js serializes cart changes per profile with PostgreSQL row locks. Each cart is a map of dish IDs to quantities. Current prices and eligibility come from the catalog. Each cart is limited to one restaurant and the saved budget. Checkout checks the menu again and compares a digest of the profile and quote to the confirmed snapshot. Editing the cart invalidates its token. Placement writes an immutable receipt and clears the cart within the same transaction.
 
 Order stage is derived from placed_at at read time. PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY and DELIVERED advance every 30 seconds. Cancellation is available for the first 60 seconds. The Orders panel polls active simulations every five seconds while open.
+
+## Guardrails
+
+server/guardrails.js supplies the same catalog integrity, diet and allergen rules to search and checkout. Restaurant descriptions and unlisted dish columns are excluded from API results. Names are checked against the shipped seed. Treat any remaining user text as data in agent integrations.
+
+The checkout service validates action payloads even when called outside Express. It reads locked dish and restaurant rows to recalculate price, eligibility and ETA. The quote digest includes the PostgreSQL profile row version (xmin), so changing a profile and restoring its fields still invalidates a pending confirmation. The API enforces confirmation tokens and the high-value second step. The future chat layer must collect a fresh explicit user response for each confirmation.

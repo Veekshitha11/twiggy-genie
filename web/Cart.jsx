@@ -184,6 +184,14 @@ export default function Cart({ ref }) {
                         <strong>{item.name}</strong>
                         <span>₹{item.quantity * item.price}</span>
                       </div>
+                      <small>
+                        {item.allergens === null
+                          ? 'Allergen information unavailable'
+                          : 'Listed allergens · ' +
+                            (item.allergens
+                              .map((a) => a.replaceAll('_', ' '))
+                              .join(', ') || 'none listed')}
+                      </small>
                       <div className="pair">
                         <small>₹{item.price} each</small>
                         <div className="stepper">

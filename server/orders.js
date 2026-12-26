@@ -2,7 +2,14 @@ import { Router } from 'express'
 import { randomBytes, createHash } from 'node:crypto'
 import { z } from 'zod'
 import { requireUser } from './auth.js'
-import { browse } from './restaurants.js'
+import { distanceKm } from './restaurants.js'
+import {
+  conflict,
+  restrictions,
+  trustedDish,
+  trustedVenue,
+  needsSecondCheck,
+} from './guardrails.js'
 
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 const dishId = z.string().regex(/^D\d{4}$/)
@@ -13,6 +20,15 @@ const add = z
 const place = z
   .object({ confirmation_id: z.string().regex(/^[a-f0-9]{64}$/) })
   .strict()
+const noArgs = z.object({}).strict()
+const actions = new Map([
+  ['add', add],
+  ['set', z.object({ dish_id: dishId, quantity }).strict()],
+  ['view', noArgs],
+  ['clear', noArgs],
+  ['preview', noArgs],
+  ['place', place],
+])
 const stages = [
   'PLACED',
   'ACCEPTED',
@@ -61,11 +77,12 @@ async function transaction(pool, fn) {
   }
 }
 
-async function quote(db, user, profile, items) {
+async function quote(db, profile, items) {
   const ids = Object.keys(items).sort()
   if (!ids.length) return { items: [], total: 0 }
   const { rows } = await db.query(
-    `SELECT d.id,d.name,d.price,d.restaurant_id,r.name AS restaurant,r.is_open,r.city
+    `SELECT d.id,d.name,d.price,d.restaurant_id,d.veg_type,d.allergens,d.jain_friendly,d.prep_minutes,
+    r.name AS restaurant,r.is_open,r.city,r.cuisine,r.lat,r.lng
     FROM twiggy.dishes d JOIN twiggy.restaurants r ON r.id=d.restaurant_id
     WHERE d.id=ANY($1::text[]) ORDER BY d.id FOR SHARE OF d,r`,
     [ids],
@@ -74,20 +91,37 @@ async function quote(db, user, profile, items) {
   if (rows.length !== ids.length) throw new Problem('Unknown dish.', 404)
   if (rows.some((r) => r.restaurant_id !== first.restaurant_id))
     throw new Problem('Finish or clear your cart before changing restaurants.')
+  const venueOK = trustedVenue({
+    id: first.restaurant_id,
+    name: first.restaurant,
+    city: first.city,
+    cuisine: first.cuisine,
+  })
+  const avoid = restrictions(profile.allergens)
   const lines = rows.map((d) => ({
     dish_id: d.id,
-    name: d.name,
+    name: trustedDish(d) ? d.name : 'Unavailable dish',
+    allergens: trustedDish(d) ? d.allergens : null,
     price: d.price,
     quantity: items[d.id],
   }))
   const total = lines.reduce((n, d) => n + d.price * d.quantity, 0)
   const cart = {
     restaurant_id: first.restaurant_id,
-    restaurant: first.restaurant,
+    restaurant: venueOK ? first.restaurant : 'Unavailable restaurant',
     items: lines,
     total,
     city: profile.city,
     address: profile.address,
+  }
+  if (!venueOK || !rows.every(trustedDish))
+    return {
+      ...cart,
+      blocked: 'Catalog details changed. Remove unavailable items.',
+    }
+  for (const d of rows) {
+    const blocked = conflict(d, profile.diet, avoid)
+    if (blocked) return { ...cart, blocked }
   }
   if (!first.is_open) return { ...cart, blocked: 'This restaurant is closed.' }
   if (first.city !== profile.city)
@@ -100,19 +134,19 @@ async function quote(db, user, profile, items) {
       ...cart,
       blocked: 'Total exceeds your ₹' + profile.budget + ' budget.',
     }
-  const menu = await browse(
-    db,
-    user,
-    { q: '', cuisine: '' },
-    first.restaurant_id,
-  )
-  const selected = menu.dishes.filter((d) => ids.includes(d.id))
-  if (selected.length !== ids.length)
-    return { ...cart, blocked: 'Dish unavailable for your diet or allergens.' }
+  const destination =
+    profile.delivery ??
+    (
+      await db.query(
+        'SELECT avg(lat) AS lat,avg(lng) AS lng FROM twiggy.restaurants WHERE city=$1',
+        [profile.city],
+      )
+    ).rows[0]
+  const travel = Math.ceil((distanceKm(first, destination) * 60) / 20)
   return {
     ...cart,
-    eta_minutes: Math.max(...selected.map((d) => d.eta_minutes)),
-    eta_basis: menu.eta_basis,
+    eta_minutes: Math.max(...rows.map((d) => d.prep_minutes)) + travel,
+    eta_basis: profile.delivery ? 'delivery_pin' : 'city_estimate',
   }
 }
 
@@ -138,18 +172,21 @@ async function issue(db, user, cart, hash, second = false) {
     ...cart,
     confirmation_id: token,
     expires_at: row.expires_at,
-    requires_second_confirmation: cart.total > 2000,
+    requires_second_confirmation: needsSecondCheck(cart.total),
     second_check: second,
   }
 }
 
-export function checkout(pool, user, action, input = {}) {
+export async function checkout(pool, user, action, input = {}) {
+  const schema = actions.get(action)
+  if (!schema) throw new Problem('Unknown cart action.', 400)
+  input = schema.parse(input)
   return transaction(pool, async (db) => {
     // Serialize changes and placement for this user, including concurrent profile edits.
     const {
       rows: [profile],
     } = await db.query(
-      'SELECT * FROM twiggy.profiles WHERE user_id=$1 FOR UPDATE',
+      'SELECT *,xmin::text AS profile_version FROM twiggy.profiles WHERE user_id=$1 FOR UPDATE',
       [user],
     )
     await db.query(
@@ -171,7 +208,7 @@ export function checkout(pool, user, action, input = {}) {
       if (count) items[input.dish_id] = count
       else delete items[input.dish_id]
     }
-    const cart = await quote(db, user, profile, items)
+    const cart = await quote(db, profile, items)
     if (action === 'view') return cart
     if (['add', 'set', 'clear'].includes(action)) {
       const reducing = action === 'set' && input.quantity < previous
@@ -198,7 +235,7 @@ export function checkout(pool, user, action, input = {}) {
     )
     if (!valid)
       throw new Problem('Confirmation expired. Preview your cart again.')
-    if (cart.total > 2000 && !state.second_check)
+    if (needsSecondCheck(cart.total) && !state.second_check)
       return issue(db, user, cart, hash, true)
     const {
       rows: [order],
@@ -214,31 +251,23 @@ export function checkout(pool, user, action, input = {}) {
 export function orders(pool) {
   const router = Router()
   const auth = requireUser(pool)
-  function run(action, parse = () => ({})) {
+  function run(action, parse = (req) => req.body ?? {}) {
     return async (req, res) =>
       res.json(await checkout(pool, req.userId, action, parse(req)))
   }
   router.get('/cart', auth, run('view'))
-  router.post(
-    '/cart/items',
-    auth,
-    run('add', (req) => add.parse(req.body)),
-  )
+  router.post('/cart/items', auth, run('add'))
   router.put(
     '/cart/items/:id',
     auth,
     run('set', (req) => ({
-      dish_id: dishId.parse(req.params.id),
       ...z.object({ quantity }).strict().parse(req.body),
+      dish_id: req.params.id,
     })),
   )
   router.delete('/cart', auth, run('clear'))
   router.post('/orders/preview', auth, run('preview'))
-  router.post(
-    '/orders',
-    auth,
-    run('place', (req) => place.parse(req.body)),
-  )
+  router.post('/orders', auth, run('place'))
   router.get('/orders', auth, async (req, res) => {
     const { rows } = await pool.query(
       'SELECT * FROM twiggy.orders WHERE user_id=$1 ORDER BY placed_at DESC LIMIT 20',

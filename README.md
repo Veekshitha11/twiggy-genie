@@ -81,3 +81,9 @@ All calls require a session. Send JSON for mutations, including {} for empty req
 | POST | /api/orders/:id/cancel | {} |
 
 Preview expires in five minutes. For totals above ₹2,000 the first placement returns second_check=true and a new ID. Ask the user again before submitting that ID. Only a response with order_id means placement succeeded. This is a simulation without real payment or delivery.
+
+## Safety checks
+
+Run `npm test` to test catalog labels, checkout and injected descriptions with disposable PostgreSQL data. The fixed JSON catalog is the reference for restaurant names, city, cuisine, dish identity, diet and allergens. A legitimate change to those fields needs a matching reviewed seed update. Live prices and open status come from PostgreSQL.
+
+Search and cart checks use the saved profile. Unsupported allergen terms block matches. Listed tags cannot establish kitchen cross-contact safety. A cart that becomes incompatible can be reduced or cleared, but cannot be checked out. Profile edits invalidate outstanding previews. The current checks cover structured data. Natural language constraints and user consent in chat will need separate tests when the agent is added.
