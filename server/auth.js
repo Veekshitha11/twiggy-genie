@@ -11,6 +11,7 @@ const random = () => randomBytes(32).toString('hex')
 const lifetime = 86400000
 const cookie = { httpOnly: true, sameSite: 'strict', path: '/', secure: process.env.NODE_ENV === 'production' }
 const profile = z.object({
+  delivery: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).strict().optional(),
   city: z.enum(['Bengaluru','Chennai','Delhi','Hyderabad','Mumbai','Pune']),
   address: z.string().trim().max(300),
   budget: z.number().int().positive().max(1000000),
@@ -69,11 +70,11 @@ export function accounts(db) {
     await db.query(`WITH account AS (
       INSERT INTO twiggy.users(email,password_hash) VALUES ($1,$2) RETURNING id
     ), prefs AS (
-      INSERT INTO twiggy.profiles(user_id,city,address,budget,diet,allergens)
-      SELECT id,$3,$4,$5,$6,$7 FROM account RETURNING user_id
+      INSERT INTO twiggy.profiles(user_id,city,address,budget,diet,allergens,delivery)
+      SELECT id,$3,$4,$5,$6,$7,$9::jsonb FROM account RETURNING user_id
     ) INSERT INTO twiggy.sessions(token_hash,user_id,expires_at)
       SELECT $8,user_id,now()+interval '24 hours' FROM prefs`,
-      [email, hash, city, address, budget, diet, allergens, digest(token)])
+      [email, hash, city, address, budget, diet, allergens, digest(token), JSON.stringify(prefs.delivery ?? null)])
     if (email === null) return res.json({ token })
     respond(res, token)
   }
@@ -104,13 +105,14 @@ export function accounts(db) {
     res.clearCookie('twiggy', cookie).json({ ok: true })
   })
   router.get('/profile', auth, async (req, res) => {
-    const { rows } = await db.query('SELECT city,address,budget,diet,allergens FROM twiggy.profiles WHERE user_id=$1', [req.userId])
+    const { rows } = await db.query('SELECT city,address,budget,diet,allergens,delivery FROM twiggy.profiles WHERE user_id=$1', [req.userId])
+    if (!rows[0].delivery) delete rows[0].delivery
     res.json(rows[0])
   })
   router.put('/profile', auth, async (req, res) => {
     const p = profile.parse(req.body)
-    await db.query('UPDATE twiggy.profiles SET city=$1,address=$2,budget=$3,diet=$4,allergens=$5 WHERE user_id=$6',
-      [p.city,p.address,p.budget,p.diet,p.allergens,req.userId])
+    await db.query('UPDATE twiggy.profiles SET city=$1,address=$2,budget=$3,diet=$4,allergens=$5,delivery=$7::jsonb WHERE user_id=$6',
+      [p.city,p.address,p.budget,p.diet,p.allergens,req.userId,JSON.stringify(p.delivery ?? null)])
     res.json(p)
   })
   router.use((err, req, res, next) => {

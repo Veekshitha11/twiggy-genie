@@ -1,0 +1,103 @@
+import { Router } from 'express'
+import { z } from 'zod'
+import { requireUser } from './auth.js'
+
+const number = max => z.string().regex(/^\d+(\.\d+)?$/).transform(Number).pipe(z.number().max(max)).optional()
+const filters = z.object({
+  q: z.string().trim().max(100).default(''),
+  cuisine: z.string().trim().max(60).default(''),
+  veg: z.enum(['true','false']).optional(),
+  max_price: number(1000000), min_rating: number(5),
+  max_eta: number(10000), min_spice: number(5), max_spice: number(5)
+}).strict()
+
+const aliases = {
+  peanuts: 'peanut', groundnut: 'peanut', groundnuts: 'peanut', milk: 'dairy',
+  eggs: 'egg', tree_nuts: 'tree_nut', soybeans: 'soy', soya: 'soy',
+  nuts: 'nuts', nut: 'nuts'
+}
+const known = new Set(['peanut','tree_nut','soy','dairy','egg','gluten','shellfish'])
+function restrictions(values) {
+  const avoid = new Set()
+  for (const raw of values) {
+    const key = raw.toLowerCase().trim().replace(/[ -]+/g, '_')
+    const name = Object.hasOwn(aliases, key) ? aliases[key] : key
+    if (name === 'nuts') {
+      avoid.add('tree_nut')
+      avoid.add('peanut')
+    } else if (known.has(name)) avoid.add(name)
+    else return null
+  }
+  return avoid
+}
+
+export function compatible(d, diet, avoid) {
+  if (!avoid || d.allergens.some(a => avoid.has(a))) return false
+  if (diet === 'jain') return d.veg_type === 'veg' && d.jain_friendly
+  if (diet === 'eggetarian') return ['veg','egg'].includes(d.veg_type)
+  return diet === 'nonveg' || (diet === 'veg' && d.veg_type === 'veg')
+}
+
+export function distanceKm(a, b) {
+  const rad = Math.PI / 180
+  const h = Math.sin((b.lat-a.lat)*rad/2)**2 +
+    Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin((b.lng-a.lng)*rad/2)**2
+  return 12742 * Math.asin(Math.sqrt(Math.min(1,h)))
+}
+
+export async function browse(db, userId, filters, id) {
+  const { rows: [p] } = await db.query(
+    'SELECT city,diet,allergens,budget,delivery FROM twiggy.profiles WHERE user_id=$1',[userId])
+  const { rows } = await db.query(`
+    SELECT r.id,r.name,r.city,r.cuisine,r.lat,r.lng,r.rating::float8 AS rating,
+      r.is_open,r.open_hours,r.price_band,
+      (SELECT json_agg(d ORDER BY d.id) FROM twiggy.dishes d WHERE d.restaurant_id=r.id) AS items
+    FROM twiggy.restaurants r WHERE r.city=$1 ORDER BY r.rating DESC,r.id`, [p.city])
+  const destination = p.delivery ?? {
+    lat: rows.reduce((n,r) => n+r.lat,0)/rows.length,
+    lng: rows.reduce((n,r) => n+r.lng,0)/rows.length
+  }
+  const avoid = restrictions(p.allergens)
+  const price = Math.min(p.budget, filters.max_price ?? Infinity)
+  const meta = { city:p.city, eta_basis:p.delivery ? 'delivery_pin' : 'city_estimate', max_price:price }
+  if (!avoid) meta.warning = 'Cannot check all profile allergens against the catalog. No dishes shown.'
+  const result = []
+  for (const {items, ...r} of rows) {
+    if (id ? r.id !== id : !r.is_open) continue
+    const km = distanceKm(r,destination)
+    const travel = Math.ceil(km * 60 / 20)
+    const query = filters.q.toLowerCase()
+    const restaurantMatches = (r.name+' '+r.cuisine).toLowerCase().includes(query)
+    const dishes = (items ?? []).filter(d =>
+      compatible(d,p.diet,avoid) && (filters.veg !== 'true' || d.veg_type === 'veg') &&
+      r.cuisine.toLowerCase().includes(filters.cuisine.toLowerCase()) &&
+      r.rating >= (filters.min_rating ?? 0) &&
+      d.price <= price && d.prep_minutes + travel <= (filters.max_eta ?? Infinity) &&
+      d.spice_level >= (filters.min_spice ?? 0) && d.spice_level <= (filters.max_spice ?? 5) &&
+      (restaurantMatches || d.name.toLowerCase().includes(query))
+    ).map(d => ({...d, eta_minutes:d.prep_minutes + travel}))
+    const info = {...r, distance_km:Number(km.toFixed(2)), travel_minutes:travel}
+    if (id) return {...meta, restaurant:info, dishes}
+    if (dishes.length) result.push({...info, matching_dishes:dishes.length,
+      min_price:Math.min(...dishes.map(d => d.price)),
+      fastest_eta:Math.min(...dishes.map(d => d.eta_minutes))})
+  }
+  return id ? null : {...meta, restaurants:result}
+}
+
+export function restaurants(db) {
+  const router = Router()
+  router.get(['/', '/:id/menu'], requireUser(db), async (req,res) => {
+    const parsed = filters.safeParse(req.query)
+    if (!parsed.success || parsed.data.min_spice > parsed.data.max_spice)
+      return res.status(400).json({error:'Invalid catalog filters.'})
+    const result = await browse(db,req.userId,parsed.data,req.params.id)
+    if (!result) return res.status(404).json({error:'Restaurant unavailable in your city.'})
+    res.json(result)
+  })
+  router.use((err,req,res,next) => {
+    console.error('Catalog request failed',err.code)
+    res.status(503).json({error:'Catalog unavailable.'})
+  })
+  return router
+}

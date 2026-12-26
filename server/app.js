@@ -1,3 +1,4 @@
+import { restaurants as restaurantRoutes } from './restaurants.js'
 import { accounts } from './auth.js'
 import express from 'express'
 import { connectPool } from './db.js'
@@ -31,4 +32,5 @@ app.get('/api/catalog/summary', async (req, res) => {
   }
 })
 app.use('/api', accounts(pool))
+app.use('/api/restaurants', restaurantRoutes(pool))
 app.use('/api', (req, res) => res.status(404).json({ error: 'Unknown endpoint' }))

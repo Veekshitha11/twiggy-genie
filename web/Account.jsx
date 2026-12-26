@@ -1,3 +1,4 @@
+import Browse from './Browse.jsx'
 import React, { useEffect, useState } from 'react'
 
 async function api(path, body, method = 'POST') {
@@ -31,6 +32,13 @@ export default function Account() {
     const fields = Object.fromEntries(new FormData(event.currentTarget))
     const { email, password, ...prefs } = fields
     if (!login) {
+      if (Boolean(prefs.lat) !== Boolean(prefs.lng)) {
+        setNotice('Enter both coordinates or leave both blank.')
+        return
+      }
+      if (prefs.lat) prefs.delivery = {lat:Number(prefs.lat),lng:Number(prefs.lng)}
+      delete prefs.lat
+      delete prefs.lng
       prefs.budget = Number(prefs.budget)
       prefs.allergens = prefs.allergens.split(',').map(x => x.trim()).filter(Boolean)
     }
@@ -58,7 +66,7 @@ export default function Account() {
     finally { setBusy(false) }
   }
   if (mode === 'loading') return <p role="status">Checking your session…</p>
-  return <section className="mt-8 rounded-3xl bg-white p-6 shadow-sm sm:p-8">
+  return <><section className="mt-8 rounded-3xl bg-white p-6 shadow-sm sm:p-8">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 className="font-serif text-3xl">{signed ? 'Your food preferences' : login ? 'Welcome back' : 'Create an account'}</h2>
       <button disabled={busy} onClick={switchMode} className="cursor-pointer font-semibold text-orange-800 underline underline-offset-4">
@@ -75,6 +83,8 @@ export default function Account() {
           {['Bengaluru','Chennai','Delhi','Hyderabad','Mumbai','Pune'].map(city => <option key={city}>{city}</option>)}
         </select></label>
         <label>Delivery address<input name="address" autoComplete="street-address" required maxLength={300} defaultValue={profile?.address} /></label>
+        <label>Delivery latitude (optional)<input type="number" name="lat" min="-90" max="90" step="any" defaultValue={profile?.delivery?.lat} /></label>
+        <label>Delivery longitude (optional)<input type="number" name="lng" min="-180" max="180" step="any" defaultValue={profile?.delivery?.lng} /></label>
         <label>Diet<select name="diet" defaultValue={profile?.diet}>
           <option value="veg">Vegetarian</option><option value="nonveg">Non-vegetarian</option>
           <option value="jain">Jain</option><option value="eggetarian">Eggetarian</option>
@@ -87,5 +97,5 @@ export default function Account() {
       </button>
       <p role="status" className="self-center text-orange-800">{notice}</p>
     </form>
-  </section>
+  </section>{signed && <Browse key={JSON.stringify(profile)} profile={profile} />}</>
 }

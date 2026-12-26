@@ -24,7 +24,7 @@ function CityGuide() {
         <span className="text-sm">City guide</span>
       </header>
       <Account />
-      <h1 className="mt-16 mb-8 font-serif text-5xl sm:text-7xl">Explore the menu</h1>
+      <h1 className="mt-16 mb-8 font-serif text-5xl sm:text-7xl">Cities we serve</h1>
       {failed ? <p role="alert">Couldn’t load the catalog. Refresh to retry.</p>
         : !cities ? <p>Loading cities…</p>
         : <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

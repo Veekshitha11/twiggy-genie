@@ -1,0 +1,66 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { readFile } from 'node:fs/promises'
+import { PGlite } from '@electric-sql/pglite'
+import express from 'express'
+import { accounts } from '../server/auth.js'
+import { restaurants, compatible, distanceKm } from '../server/restaurants.js'
+import { seed } from '../server/catalog.js'
+
+test('diet and distance rules', () => {
+  const egg = {veg_type:'egg',allergens:['egg'],jain_friendly:false}
+  assert.equal(compatible(egg,'eggetarian',new Set()),true)
+  assert.equal(compatible(egg,'veg',new Set()),false)
+  assert.equal(compatible(egg,'nonveg',new Set(['egg'])),false)
+  assert.equal(compatible({...egg,veg_type:'veg'},'jain',new Set()),false)
+  assert.ok(Math.abs(distanceKm({lat:0,lng:0},{lat:0,lng:1})-111.195)<0.01)
+})
+
+test('personalized restaurant and menu endpoints', async t => {
+  const db = new PGlite()
+  t.after(() => db.close())
+  await seed(db)
+  await db.exec(await readFile(new URL('../server/auth.sql',import.meta.url),'utf8'))
+  const app = express().use(express.json(),accounts(db)).use('/restaurants',restaurants(db))
+  const server = app.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(() => server.close())
+  const base = 'http://127.0.0.1:'+server.address().port
+  const profile = {city:'Bengaluru',diet:'veg',allergens:['peanuts'],budget:400}
+  async function issue(p) {
+    const response = await fetch(base+'/eval/token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)})
+    assert.equal(response.status,200)
+    return (await response.json()).token
+  }
+  let token
+  async function get(path='',status=200) {
+    const response = await fetch(base+'/restaurants'+path,{headers:token ? {Authorization:'Bearer '+token} : {}})
+    assert.equal(response.status,status,path)
+    return response.json()
+  }
+  await get('',401)
+  token = await issue(profile)
+  const all = await get()
+  assert.equal(all.eta_basis,'city_estimate')
+  assert.ok(all.restaurants.length && all.restaurants.every(r=>r.is_open && r.city===profile.city && !('description' in r)))
+  assert.equal((await get('/R013/menu')).restaurant.is_open,false)
+  await get('/R021/menu',404)
+  await get('?max_price=-1',400)
+  await get('?city=Pune',400)
+  await get('?min_spice=4&max_spice=2',400)
+  token = await issue({...profile,delivery:{lat:13.04221,lng:77.61355}})
+  const filter = '?q=dosa&cuisine=south&min_rating=4&min_spice=4&max_eta=10&max_price=600&veg=true'
+  const search = await get(filter)
+  assert.equal(search.eta_basis,'delivery_pin')
+  assert.ok(search.restaurants.some(r=>r.id==='R001'))
+  for (const r of search.restaurants) {
+    const {dishes} = await get('/'+r.id+'/menu'+filter)
+    assert.equal(dishes.length,r.matching_dishes)
+    assert.ok(dishes.every(d=>d.price<=400 && d.veg_type==='veg' && !d.allergens.includes('peanut') &&
+      d.spice_level>=4 && d.eta_minutes<=10 && d.eta_minutes===d.prep_minutes+r.travel_minutes))
+  }
+  assert.equal((await get('/R001/menu?q=Mysore%20Masala%20Dosa&max_price=342&max_eta=10')).dishes.some(d=>d.id==='D0001'),false)
+  token = await issue({...profile,allergens:['unsupported']})
+  assert.equal((await get()).restaurants.length,0)
+})

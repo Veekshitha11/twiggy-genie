@@ -24,4 +24,5 @@ ALTER TABLE twiggy.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE twiggy.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE twiggy.sessions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON twiggy.users, twiggy.sessions, twiggy.profiles FROM PUBLIC;
+ALTER TABLE twiggy.profiles ADD COLUMN IF NOT EXISTS delivery jsonb;
 COMMIT;

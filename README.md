@@ -50,3 +50,14 @@ Invoke-RestMethod http://127.0.0.1:3000/api/profile -Headers @{Authorization="Be
 ```
 
 MCP integration is pending. Evaluation accounts have no login password. The public evaluation route is intended for the challenge environment.
+
+## Restaurant discovery
+
+Run npm run db:auth again when upgrading from Step 4. This adds an optional delivery object to profiles. Sign in and search, then select a restaurant to see matching dishes. Both endpoints accept the session cookie or a bearer token.
+
+- GET /api/restaurants?q=dosa&cuisine=South&veg=true&max_price=350&min_rating=4&max_eta=45&min_spice=1&max_spice=5
+- GET /api/restaurants/R001/menu (Bengaluru example, same optional filters)
+
+Rating refers to the restaurant. Search excludes closed restaurants. Direct menu reads include open status. Unknown or out-of-city IDs return 404. The profile budget caps each dish and veg=true narrows the saved diet. An unsupported allergen produces a warning and no matches. Catalog tags do not verify kitchen cross-contact.
+
+Optional profile field example: "delivery": {"lat":13.04221,"lng":77.61355}. Update the pin when the address changes. Omitting it on profile replacement clears it.

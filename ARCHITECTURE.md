@@ -21,3 +21,9 @@ Express uses a small server-side pg pool when credentials are configured. The tw
 Express manages credentials in the private twiggy schema on Supabase PostgreSQL. Passwords use scrypt with a random salt. Only a SHA-256 digest of each random 256-bit session token is stored. Logout deletes the session and the server checks expiry on every authenticated request. The browser uses a SameSite Strict HttpOnly cookie. An explicit bearer header takes precedence.
 
 Profile queries derive user_id from the session. Account, preferences and initial session are created in one SQL statement. The database owner bypasses RLS, so API ownership checks are essential. Local integration tests use disposable PostgreSQL. Before scaling, add shared rate limits, expired session and evaluation account cleanup, email verification and password recovery.
+
+## Restaurant discovery
+
+The authenticated router reads the session profile and the city catalog, at most 500 dishes in this dataset. Search and menu share the same eligibility checks. Description text is excluded. Display prices and fastest times are independent minima across eligible dishes. Checkout must recheck constraints and open status in future work.
+
+Travel minutes = ceil(Haversine distance in km × 60 / 20). Dish ETA adds prep_minutes. This uses a simulated speed of 20 km/h without traffic or routing. Missing coordinates use the mean of all restaurant coordinates in the city, labelled city_estimate. Address text is never geocoded.
