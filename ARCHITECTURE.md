@@ -10,7 +10,7 @@ One Node process serves React and the Express API on the same origin.
 
 ## Planned work
 
-Move catalog reads to PostgreSQL, then add user profiles and commerce operations. Both MCP and Genie should use the same server-side rules for diet, allergens, budgets and checkout confirmation. Ordering, authentication and MCP endpoints are still pending.
+The next step is connecting the Genie chat agent to the same authenticated MCP tools.
 
 ## PostgreSQL catalog
 
@@ -24,7 +24,7 @@ Profile queries derive user_id from the session. Account, preferences and initia
 
 ## Restaurant discovery
 
-The authenticated router reads the session profile and the city catalog, at most 500 dishes in this dataset. Search and menu share the same eligibility checks. Description text is excluded. Display prices and fastest times are independent minima across eligible dishes. Checkout must recheck constraints and open status in future work.
+The authenticated router reads the session profile and the city catalog, at most 500 dishes in this dataset. Search and menu share the same eligibility checks. Description text is excluded. Display prices and fastest times are independent minima across eligible dishes. Checkout rechecks constraints and open status.
 
 Travel minutes = ceil(Haversine distance in km × 60 / 20). Dish ETA adds prep_minutes. This uses a simulated speed of 20 km/h without traffic or routing. Missing coordinates use the mean of all restaurant coordinates in the city, labelled city_estimate. Address text is never geocoded.
 
@@ -39,3 +39,9 @@ Order stage is derived from placed_at at read time. PLACED, ACCEPTED, PREPARING,
 server/guardrails.js supplies the same catalog integrity, diet and allergen rules to search and checkout. Restaurant descriptions and unlisted dish columns are excluded from API results. Names are checked against the shipped seed. Treat any remaining user text as data in agent integrations.
 
 The checkout service validates action payloads even when called outside Express. It reads locked dish and restaurant rows to recalculate price, eligibility and ETA. The quote digest includes the PostgreSQL profile row version (xmin), so changing a profile and restoring its fields still invalidates a pending confirmation. The API enforces confirmation tokens and the high-value second step. The future chat layer must collect a fresh explicit user response for each confirmation.
+
+## Streamable HTTP
+
+POST /mcp authenticates a bearer token per request. Each request creates an isolated SDK server and stateless transport. Responses use JSON. GET and DELETE return 405 for authenticated clients because there is no standalone event stream or session to delete. Requests carrying an Origin header are rejected unless the exact origin is in MCP_ALLOWED_ORIGINS (comma separated). Use a server-side client and HTTPS outside local development.
+
+Tool handlers bind the authenticated user ID server-side and validate strict Zod inputs. They call browse, checkout, trackOrder and cancelOrder directly. Typed structuredContent and a JSON text representation serve different clients. Tool failures set isError. Expected business errors are readable, while database details stay out of responses. The client must obtain explicit approval before spending a confirmation ID. The server cannot infer consent from a conversation it cannot see.

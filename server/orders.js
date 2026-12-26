@@ -37,7 +37,7 @@ const stages = [
   'DELIVERED',
 ]
 
-class Problem extends Error {
+export class Problem extends Error {
   constructor(message, status = 409) {
     super(message)
     this.status = status
@@ -248,6 +248,30 @@ export async function checkout(pool, user, action, input = {}) {
   })
 }
 
+export async function trackOrder(pool, user, id) {
+  const {
+    rows: [row],
+  } = await pool.query(
+    'SELECT * FROM twiggy.orders WHERE user_id=$1 AND id=$2',
+    [user, z.string().uuid().parse(id)],
+  )
+  if (!row) throw new Problem('Order not found.', 404)
+  return receipt(row)
+}
+export async function cancelOrder(pool, user, id) {
+  const {
+    rows: [row],
+  } = await pool.query(
+    `UPDATE twiggy.orders SET cancelled_at=clock_timestamp()
+      WHERE user_id=$1 AND id=$2 AND cancelled_at IS NULL
+      AND placed_at>clock_timestamp()-interval '60 seconds' RETURNING *`,
+    [user, z.string().uuid().parse(id)],
+  )
+  if (!row)
+    throw new Problem('Order unavailable or cancellation window closed.')
+  return receipt(row)
+}
+
 export function orders(pool) {
   const router = Router()
   const auth = requireUser(pool)
@@ -275,29 +299,12 @@ export function orders(pool) {
     )
     res.json(rows.map(receipt))
   })
-  router.get('/orders/:id', auth, async (req, res) => {
-    const {
-      rows: [row],
-    } = await pool.query(
-      'SELECT * FROM twiggy.orders WHERE user_id=$1 AND id=$2',
-      [req.userId, z.string().uuid().parse(req.params.id)],
-    )
-    if (!row) throw new Problem('Order not found.', 404)
-    res.json(receipt(row))
-  })
-  router.post('/orders/:id/cancel', auth, async (req, res) => {
-    const {
-      rows: [row],
-    } = await pool.query(
-      `UPDATE twiggy.orders SET cancelled_at=clock_timestamp()
-      WHERE user_id=$1 AND id=$2 AND cancelled_at IS NULL
-      AND placed_at>clock_timestamp()-interval '60 seconds' RETURNING *`,
-      [req.userId, z.string().uuid().parse(req.params.id)],
-    )
-    if (!row)
-      throw new Problem('Order unavailable or cancellation window closed.')
-    res.json(receipt(row))
-  })
+  router.get('/orders/:id', auth, async (req, res) =>
+    res.json(await trackOrder(pool, req.userId, req.params.id)),
+  )
+  router.post('/orders/:id/cancel', auth, async (req, res) =>
+    res.json(await cancelOrder(pool, req.userId, req.params.id)),
+  )
   router.use((err, req, res, next) => {
     if (err instanceof z.ZodError)
       return res

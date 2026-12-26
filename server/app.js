@@ -1,3 +1,4 @@
+import { mcpRouter } from './mcp.js'
 import { orders } from './orders.js'
 import { restaurants as restaurantRoutes } from './restaurants.js'
 import { accounts } from './auth.js'
@@ -32,6 +33,7 @@ app.get('/api/catalog/summary', async (req, res) => {
     res.status(503).json({ error: 'Catalog unavailable. Check database setup.' })
   }
 })
+app.use('/mcp', mcpRouter(pool))
 app.use('/api', accounts(pool))
 app.use('/api/restaurants', restaurantRoutes(pool))
 app.use('/api', orders(pool))

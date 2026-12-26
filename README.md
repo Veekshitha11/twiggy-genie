@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-A food ordering project for MCP clients and the Genie web app. The current milestone is a working city guide backed by the supplied catalog.
+A food ordering project for MCP clients and the Genie web app. The web app and eight MCP tools share a PostgreSQL catalog, personalized safety checks and simulated checkout.
 
 ## Run locally
 
@@ -15,11 +15,11 @@ Open http://127.0.0.1:3000. Vite refreshes frontend edits. Restart the process a
 
 ## Checks
 
-- `npm test` checks health and catalog counts on an ephemeral HTTP port.
+- `npm test` runs the API, safety, commerce and MCP tests without hosted credentials.
 - `npm run build` compiles the web app into dist.
 - `npm start` serves the compiled app and API. Stop the dev server first.
 
-See [architecture](ARCHITECTURE.md) and the [dataset notes](data/README.md). No credentials are needed for this milestone.
+See [architecture](ARCHITECTURE.md) and the [dataset notes](data/README.md). The test suite uses disposable local PostgreSQL. To use accounts and MCP, configure Supabase and run the setup commands below.
 
 ## Supabase catalog
 
@@ -49,7 +49,7 @@ $session = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/api/eval/to
 Invoke-RestMethod http://127.0.0.1:3000/api/profile -Headers @{Authorization="Bearer $($session.token)"}
 ```
 
-MCP integration is pending. Evaluation accounts have no login password. The public evaluation route is intended for the challenge environment.
+Evaluation accounts have no login password. The public evaluation route is intended for the challenge environment.
 
 ## Restaurant discovery
 
@@ -87,3 +87,41 @@ Preview expires in five minutes. For totals above ₹2,000 the first placement r
 Run `npm test` to test catalog labels, checkout and injected descriptions with disposable PostgreSQL data. The fixed JSON catalog is the reference for restaurant names, city, cuisine, dish identity, diet and allergens. A legitimate change to those fields needs a matching reviewed seed update. Live prices and open status come from PostgreSQL.
 
 Search and cart checks use the saved profile. Unsupported allergen terms block matches. Listed tags cannot establish kitchen cross-contact safety. A cart that becomes incompatible can be reduced or cleared, but cannot be checked out. Profile edits invalidate outstanding previews. The current checks cover structured data. Natural language constraints and user consent in chat will need separate tests when the agent is added.
+
+## MCP client setup
+
+After setting up .env, run the following once for a new database.
+
+```powershell
+npm run db:seed
+npm run db:auth
+node --env-file=.env server/migrate-orders.js
+npm run dev
+```
+
+In a second PowerShell terminal, create a fresh evaluation profile and list tools using Streamable HTTP.
+
+```powershell
+$base = 'http://127.0.0.1:3000'
+$profile = @{city='Bengaluru';diet='veg';allergens=@('peanut');budget=500} | ConvertTo-Json
+$session = Invoke-RestMethod -Method Post -Uri "$base/api/eval/token" -ContentType 'application/json' -Body $profile
+$headers = @{Authorization="Bearer $($session.token)";Accept='application/json, text/event-stream'}
+$body = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+$reply = Invoke-RestMethod -Method Post -Uri "$base/mcp" -Headers $headers -ContentType 'application/json' -Body $body
+$reply.result.tools.name
+```
+
+For MCP Inspector or another client, select Streamable HTTP, use http://127.0.0.1:3000/mcp and supply Authorization with the value Bearer followed by a space and the token. Keep tokens out of URLs, logs and Git. Tokens expire after 24 hours or on logout. When deployed, replace the base URL with the public HTTPS origin. This server uses bearer authentication, not interactive OAuth.
+
+| Tool | Arguments and behaviour |
+| --- | --- |
+| search_restaurants | Optional q, cuisine, veg, max_price, min_rating, max_eta, min_spice and max_spice |
+| get_menu | restaurant_id such as R001 and the same optional filters |
+| add_to_cart | dish_id such as D0001, optional quantity (default 1), mode add or set. Set quantity to 0 with mode set to remove. |
+| view_cart | Empty object |
+| preview_order | Empty object. Show the cart and wait for approval. |
+| place_order | confirmation_id. If placed is false, obtain a second approval and submit the new ID. |
+| track_order | order_id from a placed order |
+| cancel_order | order_id during the cancellation window |
+
+Use `node --test tests/mcp.test.js` for a full two-client SDK run. Optionally set TWIGGY_INSPECTOR_CLI to the absolute path of the Inspector CLI JavaScript entry point to include Inspector discovery and a menu check. This was verified with the bundled @modelcontextprotocol/inspector/cli/build/cli.js entry point from version 1.0.10 on an isolated test database.
