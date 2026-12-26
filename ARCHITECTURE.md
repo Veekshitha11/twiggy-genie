@@ -11,3 +11,7 @@ One Node process serves React and the Express API on the same origin.
 ## Planned work
 
 Move catalog reads to PostgreSQL, then add user profiles and commerce operations. Both MCP and Genie should use the same server-side rules for diet, allergens, budgets and checkout confirmation. Ordering, authentication and MCP endpoints are still pending.
+
+## PostgreSQL catalog
+
+Express uses a small server-side pg pool when credentials are configured. The twiggy schema holds restaurants and dishes linked by restaurant_id. Row-level security is enabled with no browser policies. The seed runs with the project owner connection. Use a separate least-privilege role for production reads before deployment. Spice level accepts 0 through 5 because the source includes zero. Tests use embedded PostgreSQL (PGlite) without hosted credentials.

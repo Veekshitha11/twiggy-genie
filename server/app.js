@@ -1,4 +1,6 @@
 import express from 'express'
+import { connectPool } from './db.js'
+import { summary as databaseSummary } from './catalog.js'
 import restaurants from '../data/restaurants.json' with { type: 'json' }
 import dishes from '../data/dishes.json' with { type: 'json' }
 
@@ -18,5 +20,13 @@ const summary = cities.map(city => {
   }
 })
 
-app.get('/api/catalog/summary', (req, res) => res.json(summary))
+const pool = connectPool()
+app.get('/api/catalog/summary', async (req, res) => {
+  try {
+    const cities = pool ? await databaseSummary(pool) : summary
+    res.set('X-Catalog-Source', pool ? 'postgres' : 'json').json(cities)
+  } catch {
+    res.status(503).json({ error: 'Catalog unavailable. Check database setup.' })
+  }
+})
 app.use('/api', (req, res) => res.status(404).json({ error: 'Unknown endpoint' }))
