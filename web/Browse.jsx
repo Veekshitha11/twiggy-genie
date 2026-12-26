@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import { Art, cuisines } from './Art'
 
-export default function Browse({ profile, filter, reset, city }) {
+export default function Browse({ profile, filter, reset, city, addDish }) {
   const [id, setId] = useState('')
   const [data, setData] = useState(null)
   const [extra, setExtra] = useState({})
@@ -166,6 +166,15 @@ export default function Browse({ profile, filter, reset, city }) {
                       .join(', ') || 'none listed'}
                   </small>
                 </span>
+                {city === profile.city && data.restaurant.is_open && (
+                  <button
+                    className="addDish"
+                    aria-label={'Add ' + d.name}
+                    onClick={() => addDish(d.id)}
+                  >
+                    + Add
+                  </button>
+                )}
               </article>
             ))}
           </div>

@@ -1,3 +1,4 @@
+import Cart from './Cart'
 import React, { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -39,6 +40,7 @@ function App() {
     setTerm('')
     setFilter({})
   }
+  const cart = useRef()
   const dialog = useRef()
   useEffect(() => {
     api('profile')
@@ -190,6 +192,7 @@ function App() {
           {user ? (
             <Browse
               key={JSON.stringify([user, filter, city])}
+              addDish={(id) => cart.current.add(id)}
               profile={user}
               city={city}
               filter={filter}
@@ -218,6 +221,7 @@ function App() {
           )}
         </div>
       </main>
+      {user && <Cart key={JSON.stringify(user)} ref={cart} />}
       <dialog
         ref={dialog}
         aria-label="Account"

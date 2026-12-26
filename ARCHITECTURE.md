@@ -27,3 +27,9 @@ Profile queries derive user_id from the session. Account, preferences and initia
 The authenticated router reads the session profile and the city catalog, at most 500 dishes in this dataset. Search and menu share the same eligibility checks. Description text is excluded. Display prices and fastest times are independent minima across eligible dishes. Checkout must recheck constraints and open status in future work.
 
 Travel minutes = ceil(Haversine distance in km × 60 / 20). Dish ETA adds prep_minutes. This uses a simulated speed of 20 km/h without traffic or routing. Missing coordinates use the mean of all restaurant coordinates in the city, labelled city_estimate. Address text is never geocoded.
+
+## Checkout
+
+server/orders.js serializes cart changes per profile with PostgreSQL row locks. Each cart is a map of dish IDs to quantities. Current prices and eligibility come from the catalog. Each cart is limited to one restaurant and the saved budget. Checkout checks the menu again and compares a digest of the profile and quote to the confirmed snapshot. Editing the cart invalidates its token. Placement writes an immutable receipt and clears the cart within the same transaction.
+
+Order stage is derived from placed_at at read time. PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY and DELIVERED advance every 30 seconds. Cancellation is available for the first 60 seconds. The Orders panel polls active simulations every five seconds while open.

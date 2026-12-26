@@ -61,3 +61,23 @@ Run npm run db:auth again when upgrading from Step 4. This adds an optional deli
 Rating refers to the restaurant. Search excludes closed restaurants. Direct menu reads include open status. Unknown or out-of-city IDs return 404. The profile budget caps each dish and veg=true narrows the saved diet. An unsupported allergen produces a warning and no matches. Catalog tags do not verify kitchen cross-contact.
 
 Optional profile field example: "delivery": {"lat":13.04221,"lng":77.61355}. Update the pin when the address changes. Omitting it on profile replacement clears it.
+
+## Cart and simulated orders
+
+After db:auth run `node --env-file=.env server/migrate-orders.js`. Restart the server. Open a restaurant in your saved delivery city, add dishes and use Cart to review the total. Other cities are browse-only.
+
+All calls require a session. Send JSON for mutations, including {} for empty requests.
+
+| Method | Route | Input |
+| --- | --- | --- |
+| GET | /api/cart | |
+| POST | /api/cart/items | dish_id, optional quantity (defaults to 1) |
+| PUT | /api/cart/items/:dish_id | quantity from 0 to 99, zero removes |
+| DELETE | /api/cart | {} |
+| POST | /api/orders/preview | {} |
+| POST | /api/orders | confirmation_id from preview |
+| GET | /api/orders | latest 20 orders |
+| GET | /api/orders/:id | |
+| POST | /api/orders/:id/cancel | {} |
+
+Preview expires in five minutes. For totals above ₹2,000 the first placement returns second_check=true and a new ID. Ask the user again before submitting that ID. Only a response with order_id means placement succeeded. This is a simulation without real payment or delivery.
