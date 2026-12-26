@@ -50,6 +50,13 @@ test('personalized restaurant and menu endpoints', async t => {
   await get('?city=Pune',400)
   await get('?min_spice=4&max_spice=2',400)
   token = await issue({...profile,delivery:{lat:13.04221,lng:77.61355}})
+  const delhi = await get('/explore/Delhi')
+  assert.equal(delhi.eta_basis,'city_estimate')
+  assert.ok(delhi.restaurants.length && delhi.restaurants.every(r=>r.city==='Delhi'))
+  const menu = await get('/explore/Delhi/'+delhi.restaurants[0].id+'/menu')
+  assert.ok(menu.dishes.length && menu.dishes.every(d=>d.veg_type==='veg' && !d.allergens.includes('peanut') && d.price<=400))
+  assert.equal((await get()).city,'Bengaluru')
+  await get('/explore/Unknown',404)
   const filter = '?q=dosa&cuisine=south&min_rating=4&min_spice=4&max_eta=10&max_price=600&veg=true'
   const search = await get(filter)
   assert.equal(search.eta_basis,'delivery_pin')

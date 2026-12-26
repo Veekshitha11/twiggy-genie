@@ -45,9 +45,13 @@ export function distanceKm(a, b) {
   return 12742 * Math.asin(Math.sqrt(Math.min(1,h)))
 }
 
-export async function browse(db, userId, filters, id) {
+export async function browse(db, userId, filters, id, previewCity) {
   const { rows: [p] } = await db.query(
     'SELECT city,diet,allergens,budget,delivery FROM twiggy.profiles WHERE user_id=$1',[userId])
+  if (previewCity && previewCity !== p.city) {
+    p.city = previewCity
+    p.delivery = null
+  }
   const { rows } = await db.query(`
     SELECT r.id,r.name,r.city,r.cuisine,r.lat,r.lng,r.rating::float8 AS rating,
       r.is_open,r.open_hours,r.price_band,
@@ -87,11 +91,13 @@ export async function browse(db, userId, filters, id) {
 
 export function restaurants(db) {
   const router = Router()
-  router.get(['/', '/:id/menu'], requireUser(db), async (req,res) => {
+  router.get(['/', '/:id/menu', '/explore/:city', '/explore/:city/:id/menu'], requireUser(db), async (req,res) => {
+    if (req.params.city && !['Delhi','Mumbai','Bengaluru','Hyderabad','Chennai','Pune'].includes(req.params.city))
+      return res.status(404).json({error:'City unavailable.'})
     const parsed = filters.safeParse(req.query)
     if (!parsed.success || parsed.data.min_spice > parsed.data.max_spice)
       return res.status(400).json({error:'Invalid catalog filters.'})
-    const result = await browse(db,req.userId,parsed.data,req.params.id)
+    const result = await browse(db,req.userId,parsed.data,req.params.id,req.params.city)
     if (!result) return res.status(404).json({error:'Restaurant unavailable in your city.'})
     res.json(result)
   })
@@ -101,3 +107,5 @@ export function restaurants(db) {
   })
   return router
 }
+
+
