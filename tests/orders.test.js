@@ -64,7 +64,7 @@ test('cart guardrails, confirmation binding, ownership and cancellation', async 
     return value
   }
   const profile = {
-    city: 'Bengaluru',
+    city: 'Bengaluru', address: 'Test Street',
     diet: 'veg',
     budget: 3000,
     allergens: ['gluten'],
@@ -86,10 +86,10 @@ test('cart guardrails, confirmation binding, ownership and cancellation', async 
   await call('/orders/preview', { confirmed: true }, 400)
   await call('/cart/items', { dish_id, price: 1 }, 400)
   const restored = await preview()
-  await call('/profile', { ...profile, address: '', diet: 'jain' }, 200, 'PUT')
+  await call('/profile', { ...profile, diet: 'jain' }, 200, 'PUT')
   assert.match((await call('/cart')).blocked, /diet/)
   await call('/orders', restored, 409)
-  await call('/profile', { ...profile, address: '' }, 200, 'PUT')
+  await call('/profile', { ...profile }, 200, 'PUT')
   await call('/orders', restored, 409)
   const old = await preview()
   await call('/cart/items/' + dish_id, { quantity: 2 }, 200, 'PUT')
@@ -140,7 +140,7 @@ test('cart guardrails, confirmation binding, ownership and cancellation', async 
   await call('/orders/preview', {}, 409)
   await call(
     '/profile',
-    { ...profile, address: '', allergens: ['groundnuts'] },
+    { ...profile, allergens: ['groundnuts'] },
     200,
     'PUT',
   )

@@ -27,8 +27,8 @@ test('account lifecycle, evaluation isolation and token expiry', async t => {
   const profile = { city:'Pune', diet:'veg', budget:500, allergens:['peanut'] }
   const creds = { email:'test@example.org', password:'example-only-9274' }
   await call('/profile', undefined, null, 401)
-  const a = await call('/auth/signup', { ...creds, profile })
-  await call('/auth/signup', { ...creds, profile }, null, 409)
+  const a = await call('/auth/signup', { ...creds, profile: { ...profile, address: 'Test Street' } })
+  await call('/auth/signup', { ...creds, profile: { ...profile, address: 'Test Street' } }, null, 409)
   await call('/auth/login', { ...creds,password:'incorrect-password' }, null, 401)
   const b = await call('/eval/token', profile)
   const c = await call('/eval/token', profile)

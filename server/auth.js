@@ -13,16 +13,17 @@ const cookie = { httpOnly: true, sameSite: 'strict', path: '/', secure: process.
 const profile = z.object({
   delivery: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).strict().optional(),
   city: z.enum(['Bengaluru','Chennai','Delhi','Hyderabad','Mumbai','Pune']),
-  address: z.string().trim().max(300),
+  address: z.string().trim().min(1).max(300),
   budget: z.number().int().positive().max(1000000),
   diet: z.enum(['veg','jain','eggetarian','nonveg']),
   allergens: z.array(z.string().trim().toLowerCase().min(1).max(60)).max(40)
     .transform(values => [...new Set(values)])
 }).strict()
 const initial = profile.extend({
-  address: profile.shape.address.default(''), budget: profile.shape.budget.default(500),
+  budget: profile.shape.budget.default(500),
   allergens: profile.shape.allergens.default([])
 })
+const evaluation = initial.extend({ address: z.string().trim().max(300).default('') })
 const login = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   password: z.string().min(12).max(256)
@@ -80,7 +81,7 @@ export function accounts(db) {
   }
 
   router.post('/eval/token', rateLimit({ windowMs: 60000, limit: 120 }), async (req, res) => {
-    await create(res, initial.parse(req.body))
+    await create(res, evaluation.parse(req.body))
   })
   router.post('/auth/signup', limit, async (req, res) => {
     const { email, password, profile } = signup.parse(req.body)

@@ -25,6 +25,11 @@ export default function Account({ current, initial, finish, city }) {
     const fields = Object.fromEntries(new FormData(event.currentTarget))
     const { email, password, ...prefs } = fields
     if (!login) {
+      prefs.address = prefs.address.trim()
+      if (!prefs.address) {
+        setNotice('Enter a delivery address.')
+        return
+      }
       if (Boolean(prefs.lat) !== Boolean(prefs.lng)) {
         setNotice('Enter both coordinates or leave both blank.')
         return
