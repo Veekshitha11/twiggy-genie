@@ -145,3 +145,11 @@ Cases 5, 15 and 29 requested unavailable biryani combinations in Pune or Delhi. 
 Use a single persistent Node service with HTTPS and streaming enabled. Build with npm ci --include=dev followed by npm run build and start with npm start. Alternatively build the supplied Dockerfile with docker build -t twiggy-genie . and use the resulting image.
 
 Set PGHOST, PGUSER, PGPASSWORD, NODE_ENV=production and optional Gemini settings in the host secret manager. Use the platform PORT or default 3000. Keep .env out of Git and the image. Prepare the target database once using the setup instructions above. Check /api/health for process health and /api/catalog/summary for database connectivity. Verify sign-in, a preview and authenticated /mcp discovery over HTTPS before sharing the URL.
+
+## Groq voice and chat
+
+Create a server key at [Groq Console](https://console.groq.com/keys). Set GROQ_API_KEY in the ignored .env file or deployment secret manager. GROQ_WHISPER_MODEL defaults to whisper-large-v3-turbo and GROQ_MODEL defaults to openai/gpt-oss-20b. Restart the server after changing settings. Use localhost or HTTPS for microphone access.
+
+On supported browsers, tap the mic once to record and again to transcribe. After 20 seconds it stops automatically. The authenticated /api/voice route forwards up to 4 MB of audio in memory to Groq. Closing or resetting the panel cancels capture. Review the draft before sending. Without a Groq key, supported browsers use browser dictation.
+
+The chat service uses Gemini first, then Groq for unavailable or invalid model output, then local parsing. Each provider has its own quota cooldown. Only the user message and intent instructions go to the language models. Cart and checkout tools remain server-controlled. The standalone eval:gemini command still measures Gemini and local fallback in isolation.

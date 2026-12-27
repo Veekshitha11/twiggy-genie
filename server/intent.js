@@ -45,6 +45,23 @@ const digits = {
   do: 2,
   teen: 3,
 }
+const hundreds = {
+  एक:1, दो:2, तीन:3, त्री:3, थ्री:3, चार:4, पाँच:5, पांच:5, छह:6, सात:7, आठ:8, नौ:9,
+  ek:1, do:2, teen:3, chaar:4, paanch:5, one:1, two:2, three:3, four:4, five:5,
+}
+function normalizeSpeech(text) {
+  return text.toLowerCase()
+    .replace(/[०-९]/g, n => String(n.charCodeAt(0) - 0x966))
+    .replace(/(?<![\p{L}\p{M}])([\p{L}\p{M}]+)\s+(?:सौ|सो|हंड्रेड|sau|sow|hundred)(?![\p{L}\p{M}])/gu,
+      (all, n) => Object.hasOwn(hundreds, n) ? String(hundreds[n] * 100) : all)
+    .replace(/(\d+)\s*(?:रुपये|रुपए|रूपये|rupees?|rupaye)?\s*(?:के अंदर|से कम|ke andar|ke neeche)/g, 'under $1')
+    .replace(/(?:डोसा|दोसा|डोसे|दोसे)/g, 'dosa')
+    .replace(/(?:तीखा|ठीका|तीखी|ठीखी)/g, 'spicy')
+    .replace(/बिरयानी/g,'biryani').replace(/पनीर/g,'paneer').replace(/इडली/g,'idli').replace(/मसाला/g,'masala')
+    .replace(/मुझे/g, 'mujhe').replace(/कुछ/g, 'something').replace(/चाहिए/g, '')
+    .replace(/रुपये|रुपए/g, 'rupees')
+    .replace(/\s+/g, ' ').trim()
+}
 function local(text) {
   const t = text
     .toLowerCase()
@@ -158,8 +175,63 @@ async function quotaFailure(response, config) {
   return reason
 }
 
+async function groqIntent(text, config, emit) {
+  const r = await (config.fetch ?? fetch)('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    signal: AbortSignal.timeout(12000),
+    headers: { authorization: 'Bearer ' + config.key, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: config.model || 'openai/gpt-oss-20b',
+      ...((config.model || 'openai/gpt-oss-20b').startsWith('openai/gpt-oss-') ? { reasoning_effort: 'low' } : {}),
+      messages: [{ role: 'system', content: instruction }, { role: 'user', content: text }],
+      response_format: { type: 'json_object' },
+      temperature: 0,
+      max_completion_tokens: 1024,
+    }),
+  })
+  if (r.status === 429) throw Error(await quotaFailure(r, config))
+  if (!r.ok) throw Error(String(r.status))
+  const data = await r.json()
+  emit({ type: 'usage', provider: 'Groq', input: data.usage?.prompt_tokens ?? 0,
+    output: data.usage?.completion_tokens ?? 0 })
+  return parseIntent(data.choices?.[0]?.message?.content)
+}
+
+function parseIntent(content) {
+  if (!content) throw Error('missing model output')
+  const json = JSON.parse(content)
+  if (!json || Array.isArray(json) || typeof json !== 'object') throw Error('invalid intent object')
+  if (typeof json.quantity === 'string' && /^[1-9]\d?$/.test(json.quantity)) json.quantity = Number(json.quantity)
+  return schema.parse(Object.fromEntries(Object.entries(json).filter(([, value]) => value !== null)))
+}
+
+function failureReason(err) {
+  if (err instanceof z.ZodError) return 'invalid intent field: ' + err.issues[0].path[0]
+  if (err instanceof SyntaxError) return 'invalid JSON'
+  if (err.name === 'TimeoutError') return 'timeout'
+  if (/^\d{3}$/.test(err.message)) return 'HTTP ' + err.message
+  if (['missing model output', 'invalid intent object', 'daily quota exhausted',
+    'minute rate limit', 'quota or rate limit'].includes(err.message)) return err.message
+  return 'network or service error'
+}
+
 export async function interpret(text, emit, config) {
-  const raw = local(text)
+  const normalized = normalizeSpeech(text)
+  const raw = local(normalized)
+  const ambiguous = normalized.match(/^(?:order )?(\d{3,})\s+(?:of )?dosas?[.!? ।]*$/)
+  if (ambiguous) {
+    emit({ type: 'engine', name: 'Local' })
+    return { action:'clarify', possibleBudget: ambiguous[1], dish:'dosa' }
+  }
+  if (/^(?:(?:under|below|within|up to|budget(?: of)?)\s*₹?|₹)\s*[\d,]+(?:\s*rupees?)?[.!? ।]*$/.test(normalized) && raw.budget > 0) {
+    emit({ type: 'engine', name: 'Local' })
+    return { ...raw, budgetOnly:true, avoid:new Set() }
+  }
+  if (/^(?:mujhe )?(?:something )?spicy (?:dosa )?under \d+[.!? ।]*$/.test(normalized) && raw.budget > 0 && normalized !== text.toLowerCase()) {
+    emit({ type:'engine', name:'Local' })
+    return { ...raw, avoid:new Set() }
+  }
+  text = normalized
   if (/(?:^|\b(?:order|make it|for|mujhe)\s+)(?:-\d+|\d+\.\d+)/i.test(text) ||
       (raw.action === 'quantity' && !raw.explicitQuantity)) {
     emit({ type: 'engine', name: 'Local' })
@@ -173,10 +245,10 @@ export async function interpret(text, emit, config) {
     emit({ type: 'engine', name: 'Local' })
     return { action: 'clarify', multiple: true }
   }
-  let model
+  let model, geminiFailure, groqFailure
   const cooldown = cooldowns.get(config)
   if (config.key && cooldown?.until > Date.now()) {
-    emit({ type: 'engine', name: 'Local fallback', reason: cooldown.reason, cooldown: true })
+    geminiFailure = cooldown.reason
   } else if (config.key) {
     try {
       const r = await (config.fetch ?? fetch)(
@@ -211,26 +283,33 @@ export async function interpret(text, emit, config) {
         output: (usage?.totalTokenCount ?? 0) - (usage?.promptTokenCount ?? 0),
       })
       const content = data.candidates?.[0]?.content?.parts?.find(p => p.text && !p.thought)?.text
-      if (!content) throw Error('missing model output')
-      const json = JSON.parse(content)
-      if (!json || Array.isArray(json) || typeof json !== 'object') throw Error('invalid intent object')
-      model = schema.parse(
-        Object.fromEntries(
-          Object.entries(json).filter(([, value]) => value !== null),
-        ),
-      )
+      model = parseIntent(content)
       emit({ type: 'engine', name: 'Gemini' })
     } catch (err) {
-      let reason = 'network or service error'
-      if (err instanceof z.ZodError) reason = 'invalid intent field: ' + err.issues[0].path[0]
-      else if (err instanceof SyntaxError) reason = 'invalid JSON'
-      else if (err.name === 'TimeoutError') reason = 'timeout'
-      else if (/^\d{3}$/.test(err.message)) reason = 'HTTP ' + err.message
-      else if (['missing model output', 'invalid intent object', 'daily quota exhausted',
-        'minute rate limit', 'quota or rate limit'].includes(err.message)) reason = err.message
-      emit({ type: 'engine', name: 'Local fallback', reason })
+      geminiFailure = failureReason(err)
     }
-  } else emit({ type: 'engine', name: 'Local' })
+  }
+  const backup = config.groq
+  const groqCooldown = backup && cooldowns.get(backup)
+  if (!model && backup?.key) {
+    if (groqCooldown?.until > Date.now()) groqFailure = groqCooldown.reason
+    else {
+      try {
+        model = await groqIntent(text, backup, emit)
+        emit({ type: 'engine', name: 'Groq', ...(geminiFailure ? { reason: 'Gemini: ' + geminiFailure } : {}) })
+      } catch (err) {
+        groqFailure = failureReason(err)
+      }
+    }
+  }
+  if (!model) {
+    const reason = groqFailure
+      ? (geminiFailure ? 'Gemini: ' + geminiFailure + ', ' : '') + 'Groq: ' + groqFailure
+      : geminiFailure
+    const skipped = cooldown?.until > Date.now() || groqCooldown?.until > Date.now()
+    emit(reason ? { type: 'engine', name: 'Local fallback', reason, ...(skipped ? { cooldown: true } : {}) }
+      : { type: 'engine', name: 'Local' })
+  }
   const intent = { ...raw }
   if (model) {
     if (raw.action === 'clarify') intent.action = model.action

@@ -1,4 +1,5 @@
 import Genie from './Genie'
+import Group from './Group'
 import Cart from './Cart'
 import React, { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -26,6 +27,12 @@ const places = {
   Pune: [5, 'Shaniwar Wada', 'Misal pav', 'The heart of the Deccan'],
 }
 function App() {
+  const [invite,setInvite]=useState(()=>location.hash.match(/^#group=([a-f0-9]{48})$/)?.[1])
+  useEffect(()=>{
+    function change(){setInvite(location.hash.match(/^#group=([a-f0-9]{48})$/)?.[1])}
+    window.addEventListener('hashchange',change)
+    return ()=>window.removeEventListener('hashchange',change)
+  },[])
   const [user, setUser] = useState(null)
   const [mode, setMode] = useState('')
   const [term, setTerm] = useState('')
@@ -71,6 +78,7 @@ function App() {
   }
   return (
     <>
+      {invite&&<div className="groupInvite">{user?<Group key={invite} invite={invite} onExit={()=>{location.hash=''}}/>:<button onClick={()=>setMode('login')}>Sign in to join the group order</button>}</div>}
       <header>
         <div className="wrap nav">
           <a href="/" className="brand">

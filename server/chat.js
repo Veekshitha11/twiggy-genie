@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { createMcpServer } from './mcp.js'
 import { requireUser } from './auth.js'
+import {hindi,command,localize,meal} from './conversation.js'
 import { interpret } from './intent.js'
 import { compatible } from './guardrails.js'
 
@@ -35,12 +36,18 @@ function showPreview(cart, state) {
 }
 async function turn(db, user, text, state, call, emit, config) {
   // A replacement prompt applies only to the very next turn in this thread.
+  const choice=state.choice
+  delete state.choice
+  const same=choice && /^(yes|haan|same|same restaurant)[.! ]*$/i.test(text)
+  const different=choice && /^(no|nahi|different|another|different restaurant)[.! ]*$/i.test(text)
+  const budgetDish = state.budgetDish
+  delete state.budgetDish
   const pending = state.pendingSwap
   delete state.pendingSwap
   const previous = state.confirmation
   delete state.confirmation
   if (!/^cancel (my |the )?order[.! ]*$/i.test(text)) delete state.cancel
-  if (consent.test(text)) {
+  if (!same && consent.test(text)) {
     if (!previous)
       return reply(
         'clarify',
@@ -54,7 +61,7 @@ async function turn(db, user, text, state, call, emit, config) {
       order,
     })
   }
-  if (/^(no|no thanks|stop|nahi|nahin|never mind)[.! ]*$/i.test(text))
+  if (!different && /^(no|no thanks|stop|nahi|nahin|never mind)[.! ]*$/i.test(text))
     return reply('declined', 'Nothing placed. Your cart is unchanged.')
   if (/^(track|status|where is|cancel (my |the )?order)/i.test(text)) {
     const id =
@@ -105,7 +112,7 @@ async function turn(db, user, text, state, call, emit, config) {
     delete state.intent
     return reply('info', 'Cart cleared.')
   }
-  if (/^(my usual|the usual|reorder|repeat my last order)[.! ]*$/i.test(text)) {
+  if (/^(?:please )?(?:my usual|the usual|reorder|repeat (?:my |the )?(?:last|previous) order|order (?:this|that|it|(?:my |the )?(?:last|previous) order) again)(?: please)?[.! ]*$/i.test(text)) {
     if (cart.items.length)
       return reply(
         'clarify',
@@ -146,11 +153,46 @@ async function turn(db, user, text, state, call, emit, config) {
   if (resume && (cart.items.length !== 1 ||
       cart.items[0].dish_id !== pending.id || cart.items[0].quantity !== pending.quantity))
     return reply('clarify', 'Your cart changed. What would you like to replace?')
-  const intent = resume
+  if (/^(suggest( something| a meal)?|what should i eat|recommend something|meal suggestions)[?!. ]*$/i.test(text)){
+    const [en,hi,pattern]=meal()
+    const {restaurants}=await call('search_restaurants')
+    let alternate
+    for(const r of restaurants.slice(0,5)){
+      const {dishes}=await call('get_menu',{restaurant_id:r.id})
+      const d=dishes.find(x=>new RegExp(pattern,'i').test(x.name))
+      const suggestion=x=>reply('info','For '+en+', try '+x.name+' at '+r.name+' for ₹'+x.price+'.',
+        {hi:hi+' के लिए '+r.name+' से '+x.name+' कैसा रहेगा? कीमत ₹'+x.price+' है।'})
+      if(d)return suggestion(d)
+      if(dishes.length)alternate??=suggestion(dishes[0])
+    }
+    return alternate||ask()
+  }
+  if((same||different)&&cart.items.length)return reply('clarify','Please review your cart before switching restaurants.')
+  let intent = same||different ? choice.intent : resume
     ? { ...pending.intent, action: 'swap' }
     : await interpret(text, emit, config)
   if (intent.action === 'clarify' && /^make it\b/i.test(text))
     return reply('clarify', 'Your cart is unchanged. What whole quantity or replacement dish would you like?')
+  if (intent.possibleBudget) {
+    state.budgetDish = intent.dish
+    return reply('clarify', 'Did you mean a dosa under ₹' + intent.possibleBudget +
+      '? Reply “under ' + intent.possibleBudget + '” or specify a quantity from 1 to 99.')
+  }
+  if (!resume && intent.budgetOnly) {
+    const line = cart.items[0]
+    if (budgetDish) intent.dish = budgetDish
+    else if (cart.items.length === 1) {
+      const changingRequest = pending?.id === line.dish_id && pending.quantity === line.quantity
+      const context = changingRequest ? pending.intent
+        : state.dishId === line.dish_id ? state.intent : null
+      const dish = context?.dish || line.name.replace(/ \((Regular|Large|Combo|Special)\)$/i, '')
+      intent = { ...intent, ...context, action: 'find', dish, budget: intent.budget,
+        quantity: changingRequest ? context.quantity : line.quantity,
+        avoid: new Set(context?.avoid ?? []), budgetOnly: true }
+      if (!changingRequest && !cart.blocked && cart.total <= intent.budget)
+        return showPreview(await call('preview_order'), state)
+    }
+  }
   if (intent.multiple)
     return reply('clarify', 'I can handle one dish at a time. Which one would you like first?')
   if (intent.action === 'clarify') return ask()
@@ -192,6 +234,12 @@ async function turn(db, user, text, state, call, emit, config) {
         'refuse',
         'The current dish does not match your restrictions.',
       )
+    if (state.dishId === current.dish_id && state.intent) {
+      intent.dish ||= state.intent.dish
+      intent.cuisine ||= state.intent.cuisine
+      intent.restaurant ||= state.intent.restaurant
+      if (intent.spice === 'any') intent.spice = state.intent.spice
+    }
     await call('add_to_cart', {
       dish_id: current.dish_id,
       mode: 'set',
@@ -210,6 +258,7 @@ async function turn(db, user, text, state, call, emit, config) {
         'clarify',
         'Your cart has ' + current.quantity + ' × ' + current.name +
           '. Reply “swap” to replace it with ' + intent.quantity + ' × ' + label +
+          (intent.budget ? ' (up to ₹' + intent.budget + ' total)' : '') +
           ', “review cart” to keep it, or “clear cart”.',
       )
     }
@@ -240,8 +289,17 @@ async function turn(db, user, text, state, call, emit, config) {
       search.restaurants = search.restaurants.filter(
         (r) => r.name.toLowerCase() === intent.restaurant.toLowerCase(),
       )
+    let remembered
+    if(!cart.items.length && intent.dish && !intent.restaurant && !same && !different){
+      const {rows}=await db.query(
+        "SELECT receipt FROM twiggy.orders WHERE user_id=$1 AND cancelled_at IS NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(receipt::jsonb->'items') i WHERE strpos(lower(i->>'name'),lower($2))>0) ORDER BY placed_at DESC LIMIT 1",
+        [user,intent.dish])
+      remembered=rows[0]?.receipt.restaurant_id
+      if(remembered)search.restaurants.sort((a,b)=>Number(b.id===remembered)-Number(a.id===remembered))
+    }
     let pick
     for (const r of search.restaurants) {
+      if(same && r.id!==choice.id || different && r.id===choice.id) continue
       const menu = await call('get_menu', { ...filters, restaurant_id: r.id })
       pick = menu.dishes
         .filter(
@@ -258,6 +316,11 @@ async function turn(db, user, text, state, call, emit, config) {
             a.eta_minutes - b.eta_minutes ||
             a.price - b.price,
         )[0]
+      if(pick && remembered===r.id){
+        state.choice={intent,id:r.id}
+        return reply('clarify','Last time you ordered '+intent.dish+' from '+r.name+'. Try the same restaurant or a different one?',{
+          hi:'पिछली बार आपने '+r.name+' से '+intent.dish+' मंगाया था। उसी से मंगाएँ? “वही” या “दूसरा” लिखें।',choice:true})
+      }
       if (pick) break
     }
     if (!pick)
@@ -283,6 +346,10 @@ export function chatRouter(
   db,
   config = {
     key: process.env.GEMINI_API_KEY,
+    groq: {
+      key: process.env.GROQ_API_KEY,
+      model: process.env.GROQ_MODEL || 'openai/gpt-oss-20b',
+    },
     model: process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite',
   },
 ) {
@@ -354,15 +421,15 @@ export function chatRouter(
       try {
         await server.connect(left)
         await client.connect(right)
-        const result = await turn(
+        const result = localize(await turn(
           db,
           req.userId,
-          message,
+          command(message),
           state,
           call,
           emit,
           config,
-        )
+        ),hindi(message))
         for (const part of result.text.match(/\S+\s*/g) ?? [result.text]) {
           emit({ type: 'delta', text: part })
           await new Promise((resolve) => setImmediate(resolve))
@@ -370,14 +437,14 @@ export function chatRouter(
         emit({ type: 'result', ...result })
       } catch (err) {
         delete state.confirmation
-        emit({
+        emit(localize({
           type: 'result',
           kind: 'refuse',
           text:
             err instanceof ToolProblem
               ? err.message
               : 'Unable to complete the request. Check your cart and recent orders before retrying.',
-        })
+        },hindi(message)))
       } finally {
         state.busy = false
         res.end()

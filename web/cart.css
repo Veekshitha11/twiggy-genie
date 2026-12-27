@@ -110,3 +110,11 @@
     padding: 9px 12px;
   }
 }
+
+.groupBox,.groupInvite{background:#fff7e9;color:#392918;padding:16px;border-radius:18px;margin:12px auto;line-height:1.55;overflow-wrap:anywhere}
+.groupInvite{max-width:640px;margin:20px auto;position:relative;z-index:3}
+.groupBox input{width:100%;min-width:0;padding:9px;border:1px solid #dac7aa;border-radius:10px}
+.groupBox button,.groupInvite>button{padding:9px 13px;background:#244b39;color:white;border-radius:24px;border:none;margin:5px;cursor:pointer}
+.groupBox button:disabled{opacity:.55}
+.groupBox small{display:block}
+.groupBox>div{border-top:1px solid #decfb9;padding:9px 0}

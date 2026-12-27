@@ -164,3 +164,71 @@
     padding: 16px;
   }
 }
+
+.genieLayout {
+  grid-template-columns: minmax(0, 1fr);
+}
+.genieLayout header button,
+.composer form button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.genieLayout header button[aria-pressed='true'] {
+  color: var(--gold);
+  background: #ffffff20;
+  border-radius: 50%;
+}
+.composer button[aria-pressed='true'] {
+  background: #fff0ce;
+  color: #873805;
+  border-radius: 50%;
+}
+.composer [role='status'] {
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .geniePanel {
+    width: 100%;
+    max-width: 100%;
+    margin: auto 0 0;
+    height: 96dvh;
+    border-radius: 20px 20px 0 0;
+  }
+  .genieLayout header {
+    gap: 2px;
+    padding: 10px 12px;
+  }
+  .genieLayout header > svg { display: none; }
+  .genieLayout header strong { font-size: 21px; }
+  .genieLayout header small { font-size: 12px; }
+  .composer {
+    padding: 8px 10px max(10px, env(safe-area-inset-bottom));
+  }
+  .composer form { padding: 4px 5px; gap: 4px; }
+  .composer input, .search input, .account input, .account select, .dish select { font-size: 16px; }
+  .composer .pair { margin: 0 4px; }
+  .composer .pair button, .quick button { min-height: 44px; }
+  .askGenie, button.bag {
+    bottom: max(12px, env(safe-area-inset-bottom));
+    padding: 11px 13px;
+    font-size: 13px;
+    min-height: 46px;
+  }
+  .askGenie { left: 10px; }
+  button.bag { right: 10px; }
+}
+@media (max-width: 360px) {
+  .askGenie, button.bag { padding-inline: 10px; gap: 4px; font-size: 12px; }
+  button.bag svg { display: none; }
+  .genieLayout header small { font-size: 11px; }
+  .nav .brand { font-size: 18px; }
+}
+@media (max-height: 450px) {
+  .geniePanel { height: 100dvh; max-height: 100dvh; margin-block: 0; border-radius: 0; }
+  .genieLayout header { padding-block: 2px; }
+  .genieLayout header small { display: none; }
+  .composer { padding-block: 4px; }
+  .composer .pair { margin-block: 0; }
+  .thread { padding: 10px 14px; }
+}

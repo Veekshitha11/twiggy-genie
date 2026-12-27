@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { groups } from './groups.js'
 import { randomBytes, createHash } from 'node:crypto'
 import { z } from 'zod'
 import { requireUser } from './auth.js'
@@ -27,6 +28,7 @@ const place = z
 const noArgs = z.object({}).strict()
 const actions = new Map([
   ['add', add],
+  ['merge', z.object({picks:z.record(dishId,quantity.min(1)),restaurant:z.string()})],
   ['set', z.object({ dish_id: dishId, quantity }).strict()],
   ['view', noArgs],
   ['clear', noArgs],
@@ -217,9 +219,17 @@ export async function checkout(pool, user, action, input = {}) {
       if (count) items[input.dish_id] = count
       else delete items[input.dish_id]
     }
+    if(action==='merge'){
+      if(!Object.keys(items).length) throw new Problem('The host cart is empty.')
+      for(const [id,n] of Object.entries(input.picks)){
+        items[id]=(items[id]||0)+n
+        if(items[id]>99) throw new Problem('Maximum quantity is 99.')
+      }
+    }
     const cart = await quote(db, profile, items)
+    if(action==='merge' && cart.restaurant_id!==input.restaurant) throw new Problem('Restaurant changed.')
     if (action === 'view') return cart
-    if (['add', 'set', 'clear'].includes(action)) {
+    if (['add', 'set', 'clear', 'merge'].includes(action)) {
       const reducing = action === 'set' && input.quantity < previous
       if (cart.blocked && !reducing) throw new Problem(cart.blocked)
       await saveCart(db, user, items)
@@ -288,6 +298,7 @@ export function orders(pool) {
     return async (req, res) =>
       res.json(await checkout(pool, req.userId, action, parse(req)))
   }
+  groups(router,pool,auth,checkout)
   router.get('/cart', auth, run('view'))
   router.post('/cart/items', auth, run('add'))
   router.put(

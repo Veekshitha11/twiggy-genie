@@ -2,6 +2,7 @@ import React, { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { ShoppingBag, X, Minus, Plus, Trash2 } from 'lucide-react'
 import { api } from './Account'
 import './cart.css'
+import Group from './Group'
 
 const empty = { items: [], total: 0 }
 const stages = [
@@ -184,6 +185,7 @@ export default function Cart({ ref }) {
                       Clear cart
                     </button>
                   </div>
+                  {!cart.confirmation_id && !cart.blocked && !busy && <Group onMerge={setCart}/>}
                   {cart.items.map((item) => (
                     <div className="line" key={item.dish_id}>
                       <div className="pair">

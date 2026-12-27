@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { api } from './Account'
 import './genie.css'
+import { recordVoice } from './recordVoice.js'
 
 function examples() {
   const hour =
@@ -25,7 +26,7 @@ function examples() {
         : hour < 19
           ? 'Street food under ₹250'
           : 'Mild dinner under ₹400'
-  return [meal, 'Spicy veg under ₹300', 'My usual', 'Track order']
+  return ['Suggest something', meal, 'Spicy veg under ₹300', 'My usual', 'Track order']
 }
 const describe = {
   search_restaurants: 'Finding restaurants',
@@ -58,7 +59,7 @@ function Tracker({ order }) {
     </div>
   )
 }
-function Bill({ cart }) {
+function Bill({ cart, hi }) {
   return (
     <div className="bill">
       <strong>{cart.restaurant}</strong>
@@ -71,11 +72,11 @@ function Bill({ cart }) {
         </div>
       ))}
       <div className="pair">
-        <strong>Total ₹{cart.total}</strong>
-        <span>~{cart.eta_minutes} min</span>
+        <strong>{hi?'कुल':'Total'} ₹{cart.total}</strong>
+        <span>~{cart.eta_minutes} {hi?'मिनट':'min'}</span>
       </div>
       <small>{[cart.address, cart.city].filter(Boolean).join(', ')}</small>
-      <small>Simulation · No payment</small>
+      <small>{hi?'सिम्युलेशन · कोई भुगतान नहीं':'Simulation · No payment'}</small>
     </div>
   )
 }
@@ -94,16 +95,68 @@ export default function Genie({ city, sync }) {
     input = useRef(),
     dialog = useRef()
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
-  useEffect(
-    () => () => {
-      recognizer.current?.abort()
-      window.speechSynthesis?.cancel()
-    },
-    [],
-  )
+  const [whisper, setWhisper] = useState(false)
+  const [phase, setPhase] = useState('')
   useEffect(() => {
-    if (open && log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [turns, open])
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return
+    const controller = new AbortController()
+    fetch('/api/voice', { signal: controller.signal })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => setWhisper(Boolean(data?.whisper)))
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
+  const dictationHint = /Windows/i.test(navigator.userAgent)
+    ? 'Click the message box and press Windows + H for Windows voice typing.'
+    : 'Try the microphone on your keyboard or type your message.'
+  const canSpeak = !!window.speechSynthesis && !!window.SpeechSynthesisUtterance
+  const readEnabled = useRef(false)
+  const speech = useRef(null)
+  const playback = useRef(0)
+  function silence() {
+    playback.current++
+    speech.current = null
+    window.speechSynthesis?.cancel()
+  }
+  function abortInput() {
+    const rec = recognizer.current
+    recognizer.current = null
+    rec?.abort()
+  }
+  function resetAudio() {
+    abortInput()
+    setListening(false)
+    silence()
+  }
+  useEffect(() => () => {
+    abortInput()
+    silence()
+  }, [])
+  useEffect(() => {
+    if (open && log.current) log.current.scrollTop = turns.length ? log.current.scrollHeight : 0
+  }, [turns, open, busy, cart, notice, listening])
+  function speak(result) {
+    const cart = result.cart
+    const hi=result.lang==='hi'
+    const summary = cart ? [
+      cart.restaurant,
+      ...cart.items.map(i => i.quantity + (hi?' गुना ':' times ') + i.name),
+      hi?'कुल '+cart.total+' रुपये':'Total ' + cart.total + ' rupees',
+      hi?'लगभग '+cart.eta_minutes+' मिनट':'About ' + cart.eta_minutes + ' minutes',
+    ].join('. ') + '. ' : ''
+    try {
+      const utterance = new SpeechSynthesisUtterance(summary + result.text)
+      utterance.lang = hi?'hi-IN':'en-IN'
+      speech.current = utterance
+      utterance.onerror = () => {
+        if (speech.current === utterance)
+          setNotice('Could not read this reply aloud. The text is available above.')
+      }
+      window.speechSynthesis.speak(utterance)
+    } catch {
+      setNotice('Read-aloud unavailable. The text is available above.')
+    }
+  }
   async function refresh() {
     try {
       setCart(await api('cart'))
@@ -119,28 +172,95 @@ export default function Genie({ city, sync }) {
     input.current?.focus()
   }
   function listen() {
-    if (listening) {
-      recognizer.current?.stop()
+    if (recognizer.current) {
+      try { recognizer.current.stop() } catch { resetAudio() }
       return
     }
-    const rec = new Recognition()
-    recognizer.current = rec
-    rec.lang = 'en-IN'
-    rec.onresult = (e) => setText(e.results[0][0].transcript)
-    rec.onerror = () =>
-      setNotice('Voice input unavailable. Type your request instead.')
-    rec.onend = () => setListening(false)
+    silence()
     setNotice('')
-    try {
-      rec.start()
+    if (whisper) {
       setListening(true)
+      setPhase('Waiting for microphone permission…')
+      recognizer.current = recordVoice(setPhase, result => {
+        recognizer.current = null
+        setListening(false)
+        if (result.error) return setNotice(result.error + ' ' + dictationHint)
+        const next = (text.trimEnd() + ' ' + result.text).trim()
+        if (next.length > 600) return setNotice('That message is too long. Try a shorter phrase.')
+        setText(next)
+        setNotice('Whisper transcript ready. Review your message before sending.')
+      })
+      return
+    }
+    try {
+      const rec = new Recognition()
+      recognizer.current = rec
+      rec.lang = 'en-IN'
+      rec.continuous = false
+      rec.interimResults = true
+      let received = false
+      let heardSpeech = false
+      let partial = ''
+      const noText = () => (heardSpeech
+        ? 'Speech detected, but the browser returned no text. '
+        : 'No speech detected. Check your default microphone. ') + dictationHint
+      rec.onspeechstart = () => {
+        if (recognizer.current === rec) heardSpeech = true
+      }
+      function draft(transcript, provisional = false) {
+        if (recognizer.current !== rec || received || !transcript) return
+        received = true
+        if ((text.trimEnd() + ' ' + transcript).trim().length > 600) {
+          setNotice('That message is too long. Try a shorter phrase.')
+          return
+        }
+        setText((text.trimEnd() + ' ' + transcript).trim())
+        setNotice(provisional
+          ? 'Partial transcript. Check the words before sending.'
+          : 'Review your message before sending.')
+      }
+      rec.onresult = e => {
+        if (recognizer.current !== rec || received) return
+        const results = Array.from(e.results ?? [])
+        partial = results.map(r => r[0]?.transcript?.trim()).filter(Boolean).join(' ')
+        if (!partial) return
+        heardSpeech = true
+        if (results.every(r => r.isFinal !== false)) draft(partial)
+      }
+      rec.onerror = e => {
+        if (recognizer.current !== rec) return
+        recognizer.current = null
+        setListening(false)
+        const messages = {
+          'not-allowed': 'Microphone permission denied. Allow access or type instead.',
+          'service-not-allowed': 'Voice input is blocked by your browser. Type instead.',
+          'no-speech': noText(),
+          'language-not-supported': 'Indian English recognition is unavailable. ' + dictationHint,
+          'audio-capture': 'No microphone available. Type instead.',
+          network: 'Speech service unavailable. Check your connection. ' + dictationHint,
+        }
+        setNotice(messages[e.error] || 'Voice input unavailable. Type instead.')
+      }
+      rec.onend = () => {
+        if (recognizer.current !== rec) return
+        if (!received && partial) draft(partial, true)
+        recognizer.current = null
+        setListening(false)
+        if (!received) setNotice(noText())
+      }
+      rec.start()
+      if (recognizer.current === rec) setListening(true)
     } catch {
-      setNotice('Microphone unavailable.')
+      recognizer.current = null
+      setListening(false)
+      setNotice('Microphone unavailable. Type instead.')
     }
   }
   async function send(message) {
     const msg = message.trim()
-    if (!msg || busy) return
+    if (!msg || busy || recognizer.current) return
+    resetAudio()
+    const version = playback.current
     setText('')
     setBusy(true)
     setNotice('')
@@ -186,8 +306,8 @@ export default function Genie({ city, sync }) {
         throw Error(
           'Connection interrupted. Check your cart and recent orders before retrying.',
         )
-      if (voice && dialog.current?.open)
-        window.speechSynthesis?.speak(new SpeechSynthesisUtterance(item.answer))
+      if (readEnabled.current && version === playback.current && dialog.current?.open)
+        speak(item.result)
     } catch (e) {
       item.answer = e.message
       redraw()
@@ -210,8 +330,7 @@ export default function Genie({ city, sync }) {
         aria-label="Genie food assistant"
         onClose={() => {
           setOpen(false)
-          recognizer.current?.abort()
-          window.speechSynthesis?.cancel()
+          resetAudio()
         }}
       >
         <div className="genieLayout">
@@ -226,6 +345,8 @@ export default function Genie({ city, sync }) {
               aria-label="New conversation"
               title="New conversation"
               onClick={() => {
+                resetAudio()
+                setText('')
                 setTurns([])
                 thread.current = crypto.randomUUID()
                 setNotice('Chat reset. Your cart is unchanged.')
@@ -233,13 +354,14 @@ export default function Genie({ city, sync }) {
             >
               <RefreshCw size={17} />
             </button>
-            {'speechSynthesis' in window && (
+            {canSpeak && (
               <button
                 aria-label="Read replies aloud"
                 aria-pressed={voice}
                 onClick={() => {
+                  readEnabled.current = !voice
                   setVoice(!voice)
-                  window.speechSynthesis.cancel()
+                  silence()
                 }}
               >
                 {voice ? <Volume2 size={19} /> : <VolumeX size={19} />}
@@ -262,14 +384,14 @@ export default function Genie({ city, sync }) {
                 </p>
                 <div className="quick">
                   {examples().map((x) => (
-                    <button key={x} onClick={() => send(x)}>
+                    <button key={x} disabled={listening} onClick={() => send(x)}>
                       {x}
                     </button>
                   ))}
                 </div>
                 <small>
-                  Messages may be sent to Gemini. Leave out personal details.
-                  Voice input may use your browser’s speech service.
+                  Messages may be sent to Gemini or Groq. Leave out personal details.
+                  {!whisper && ' Dictation may use the browser speech service.'}
                 </small>
               </>
             )}
@@ -289,21 +411,24 @@ export default function Genie({ city, sync }) {
                     ))}
                   </details>
                 )}
-                {t.result?.cart && <Bill cart={t.result.cart} />}
+                {t.result?.cart && <Bill cart={t.result.cart} hi={t.result.lang==='hi'} />}
                 {t.result?.order && open && <Tracker order={t.result.order} />}
                 <p aria-live="polite">
                   {t.answer || describe[t.tools.at(-1)] || 'Thinking…'}
                 </p>
               </section>
             ))}
+            {last?.choice && !busy && <div className="quick">
+              {(last.lang==='hi'?['वही','दूसरा']:['Same restaurant','Different restaurant']).map(x=><button key={x} disabled={listening} onClick={()=>send(x)}>{x}</button>)}
+            </div>}
             {last?.kind === 'preview' && !busy && (
               <div className="quick">
-                <button onClick={() => send('yes')}>
-                  {last.cart.second_check
+                <button disabled={listening} onClick={() => send(last.lang==='hi'?'हाँ':'yes')}>
+                  {last.lang==='hi'?(last.cart.second_check?'हाँ, फिर से पुष्टि करें':'हाँ, पुष्टि करें'):last.cart.second_check
                     ? 'Yes, confirm again'
                     : 'Yes, confirm'}
                 </button>
-                <button onClick={() => send('no')}>No, keep cart</button>
+                <button disabled={listening} onClick={() => send(last.lang==='hi'?'नहीं':'no')}>{last.lang==='hi'?'नहीं, कार्ट रखें':'No, keep cart'}</button>
               </div>
             )}
           </div>
@@ -314,22 +439,27 @@ export default function Genie({ city, sync }) {
                   Cart · {cart.items.reduce((n, i) => n + i.quantity, 0)}
                   · ₹{cart.total}
                 </small>
-                <button disabled={busy} onClick={() => send('review cart')}>
+                <button disabled={busy || listening} onClick={() => send('review cart')}>
                   Review
                 </button>
               </div>
             )}
-            {notice && <small role="status">{notice}</small>}
+            {whisper && !listening && <small>Mic audio goes to Groq Whisper. Review before sending.</small>}
+            {!whisper && !Recognition && !notice && <small role="status">{dictationHint}</small>}
+            {(listening || notice) && (
+              <small role="status">{listening ? (whisper ? phase : 'Listening… Tap the microphone to stop.') : notice}</small>
+            )}
             <form
               onSubmit={(e) => {
                 e.preventDefault()
                 send(text)
               }}
             >
-              {Recognition && (
+              {(whisper || Recognition) && (
                 <button
                   type="button"
-                  aria-label="Dictate message"
+                  disabled={busy}
+                  aria-label={listening ? 'Stop dictation' : 'Dictate message'}
                   aria-pressed={listening}
                   onClick={listen}
                 >
@@ -340,13 +470,17 @@ export default function Genie({ city, sync }) {
                 ref={input}
                 aria-label="Message Genie"
                 placeholder={
-                  listening ? 'Listening…' : 'Ask for a dish or edit your cart'
+                  listening ? 'Listening…' : 'Message Genie'
                 }
                 value={text}
                 maxLength={600}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  if (recognizer.current) resetAudio()
+                  setNotice('')
+                  setText(e.target.value)
+                }}
               />
-              <button aria-label="Send message" disabled={busy || !text.trim()}>
+              <button aria-label="Send message" disabled={busy || listening || !text.trim()}>
                 <ArrowUp size={20} />
               </button>
             </form>

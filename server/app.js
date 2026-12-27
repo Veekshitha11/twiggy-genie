@@ -1,4 +1,5 @@
 import { chatRouter } from './chat.js'
+import { voiceRouter } from './voice.js'
 import { mcpRouter } from './mcp.js'
 import { orders } from './orders.js'
 import { restaurants as restaurantRoutes } from './restaurants.js'
@@ -39,6 +40,7 @@ app.get('/api/catalog/summary', async (req, res) => {
   }
 })
 app.use('/mcp', mcpRouter(pool))
+app.use('/api/voice', voiceRouter(pool))
 app.use('/api', accounts(pool))
 app.use('/api/restaurants', restaurantRoutes(pool))
 app.use('/api', orders(pool))
