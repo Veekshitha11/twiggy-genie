@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-A food ordering project for MCP clients and the Genie web app. The web app and eight MCP tools share a PostgreSQL catalog, personalized safety checks and simulated checkout.
+A food ordering project for MCP clients and the Genie web app. The web app and eight MCP tools share a PostgreSQL catalog, personalized safety checks and simulated checkout. Genie adds English and Hindi conversation, previous-order memory, time and weather suggestions, group orders, voice input and multi-provider AI fallback.
 
 ## Run locally
 
@@ -15,7 +15,7 @@ Open http://127.0.0.1:3000. Vite refreshes frontend edits. Restart the process a
 
 ## Checks
 
-- `npm test` runs the API, safety, commerce and MCP tests without hosted credentials.
+- `npm test` runs the API, safety, commerce, MCP, chat, voice and weather tests without hosted credentials.
 - `npm run build` compiles the web app into dist.
 - `npm start` serves the compiled app and API. Stop the dev server first.
 
@@ -86,7 +86,7 @@ Preview expires in five minutes. For totals above ₹2,000 the first placement r
 
 Run `npm test` to test catalog labels, checkout and injected descriptions with disposable PostgreSQL data. The fixed JSON catalog is the reference for restaurant names, city, cuisine, dish identity, diet and allergens. A legitimate change to those fields needs a matching reviewed seed update. Live prices and open status come from PostgreSQL.
 
-Search and cart checks use the saved profile. Unsupported allergen terms block matches. Listed tags cannot establish kitchen cross-contact safety. A cart that becomes incompatible can be reduced or cleared, but cannot be checked out. Profile edits invalidate outstanding previews. The current checks cover structured data. Natural language constraints and user consent in chat will need separate tests when the agent is added.
+Search and cart checks use the saved profile. Unsupported allergen terms block matches. Listed tags cannot establish kitchen cross-contact safety. A cart that becomes incompatible can be reduced or cleared, but cannot be checked out. Profile edits invalidate outstanding previews. Genie applies the same guardrails to natural-language requests, keeps cart edits and checkout under server control, and requires a separate approval before placing an order.
 
 ## MCP client setup
 
@@ -128,9 +128,17 @@ Use `node --test tests/mcp.test.js` for a full two-client SDK run. Optionally se
 
 ## Try Ask Genie
 
-Sign in after running the database setup, including npm run db:orders. Open Ask Genie in your saved city. Try “spicy veg under ₹300”, then “make it two”. Check the quantities, total and ETA before approving. Orders are simulated. Ask to track the order or cancel within the cancellation window. Voice input and read-aloud depend on browser support.
+Sign in after running the database setup, including `npm run db:orders`. Open Ask Genie in your saved city. Try “spicy veg under ₹300”, then “make it two”. Check the quantities, total and ETA before approving. Orders are simulated. Ask to track the order or cancel within the cancellation window.
 
-To enable Gemini, set GEMINI_API_KEY and GEMINI_MODEL=gemini-2.5-flash-lite in the private .env file and restart the server. Gemini receives the message for intent extraction. Avoid including personal details. The chat shows which parser handled a turn. Missing credentials, unavailable service or unusable model output can trigger local parsing. Confirmation stays under server control.
+Genie detects English, Hindi and common Hinglish phrases and replies in the same language, including confirmation buttons and optional read-aloud where the browser supports speech synthesis. When you request a dish you have ordered before, it remembers the restaurant and asks whether to use the same one or a different one; approval still happens per order and respects your diet, allergens and budget.
+
+Use “Suggest something” or “कुछ सुझाओ” for a time-of-day recommendation (IST), or “Weather suggestions”, “weather-based suggestions” or “मौसम के हिसाब से क्या खाऊँ” for a weather-aware pick. Weather comes from the keyless [Open-Meteo](https://open-meteo.com/) free tier using fixed coordinates for supported cities, so no `.env` key is needed and your address is never sent. Results are cached for 15 minutes, retry after 60 seconds on failure, and fall back to time-based suggestions with a clear notice if live weather is unavailable. The UI credits Open-Meteo when weather data is used.
+
+To enable Gemini, set `GEMINI_API_KEY` and `GEMINI_MODEL=gemini-2.5-flash-lite` in the private .env file and restart the server. For voice transcription and a backup intent provider, see [Groq voice and chat](#groq-voice-and-chat). Both keys are optional; missing credentials, quota limits or unusable model output fall back to local parsing. Confirmation stays under server control.
+
+## Group orders
+
+Add a dish to your cart, then click **Create group link** and share the URL with friends. Friends sign in, open the link and add dishes from the host's restaurant; the host clicks **Refresh picks**, reviews the selections and merges them into the cart before the normal preview and approval. Guests cannot see the host's delivery address or place the order. Links expire after one hour or a server restart; reopening the cart as the host restores an active link.
 
 ## Evaluation
 
@@ -144,7 +152,7 @@ Cases 5, 15 and 29 requested unavailable biryani combinations in Pune or Delhi. 
 
 Use a single persistent Node service with HTTPS and streaming enabled. Build with npm ci --include=dev followed by npm run build and start with npm start. Alternatively build the supplied Dockerfile with docker build -t twiggy-genie . and use the resulting image.
 
-Set PGHOST, PGUSER, PGPASSWORD, NODE_ENV=production and optional Gemini settings in the host secret manager. Use the platform PORT or default 3000. Keep .env out of Git and the image. Prepare the target database once using the setup instructions above. Check /api/health for process health and /api/catalog/summary for database connectivity. Verify sign-in, a preview and authenticated /mcp discovery over HTTPS before sharing the URL.
+Set PGHOST, PGUSER, PGPASSWORD, NODE_ENV=production and optional Gemini and Groq settings in the host secret manager. Use the platform PORT or default 3000. Keep .env out of Git and the image. Prepare the target database once using the setup instructions above. Check /api/health for process health and /api/catalog/summary for database connectivity. Verify sign-in, a preview and authenticated /mcp discovery over HTTPS before sharing the URL.
 
 ## Groq voice and chat
 
