@@ -1,0 +1,12 @@
+*
+!package.json
+!package-lock.json
+!vite.config.js
+!web/
+!web/**
+!server/
+!server/**
+!data/
+!data/**
+**/.env*
+web/table.png

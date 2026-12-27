@@ -125,3 +125,23 @@ For MCP Inspector or another client, select Streamable HTTP, use http://127.0.0.
 | cancel_order | order_id during the cancellation window |
 
 Use `node --test tests/mcp.test.js` for a full two-client SDK run. Optionally set TWIGGY_INSPECTOR_CLI to the absolute path of the Inspector CLI JavaScript entry point to include Inspector discovery and a menu check. This was verified with the bundled @modelcontextprotocol/inspector/cli/build/cli.js entry point from version 1.0.10 on an isolated test database.
+
+## Try Ask Genie
+
+Sign in after running the database setup, including npm run db:orders. Open Ask Genie in your saved city. Try “spicy veg under ₹300”, then “make it two”. Check the quantities, total and ETA before approving. Orders are simulated. Ask to track the order or cancel within the cancellation window. Voice input and read-aloud depend on browser support.
+
+To enable Gemini, set GEMINI_API_KEY and GEMINI_MODEL=gemini-2.5-flash-lite in the private .env file and restart the server. Gemini receives the message for intent extraction. Avoid including personal details. The chat shows which parser handled a turn. Missing credentials, unavailable service or unusable model output can trigger local parsing. Confirmation stays under server control.
+
+## Evaluation
+
+Run npm run eval for local parsing or npm run eval:gemini for a live run that can consume quota. Both use disposable PGlite data. Each line reports a case or the aggregate. The first-turn checks cover previews, clarifications and refusals. They do not measure completed orders. Run npm test for confirmation and checkout tests.
+
+The [first Gemini-enabled run](gemini-results.ndjson) passed 35 of 40 cases across 13 distinct prompts, with zero detected constraint violations, 3.125 tool calls and 492 ms per turn on average. Gemini supplied 12 accepted parses and local fallback supplied 28. Reported usage was 2,238 input and 666 output tokens. The estimate of $0.00049 uses $0.10 and $0.40 per million tokens respectively from [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing). This excludes unreported usage and may differ from billing.
+
+Cases 5, 15 and 29 requested unavailable biryani combinations in Pune or Delhi. Cases 20 and 34 requested desserts in Mumbai or Hyderabad without a matching cuisine. The rubric counts these misses as failures. Case 5 did not reach high-value checkout. The automated tests exercise that path separately.
+
+## Deploy manually
+
+Use a single persistent Node service with HTTPS and streaming enabled. Build with npm ci --include=dev followed by npm run build and start with npm start. Alternatively build the supplied Dockerfile with docker build -t twiggy-genie . and use the resulting image.
+
+Set PGHOST, PGUSER, PGPASSWORD, NODE_ENV=production and optional Gemini settings in the host secret manager. Use the platform PORT or default 3000. Keep .env out of Git and the image. Prepare the target database once using the setup instructions above. Check /api/health for process health and /api/catalog/summary for database connectivity. Verify sign-in, a preview and authenticated /mcp discovery over HTTPS before sharing the URL.

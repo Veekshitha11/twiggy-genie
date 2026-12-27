@@ -38,10 +38,18 @@ Order stage is derived from placed_at at read time. PLACED, ACCEPTED, PREPARING,
 
 server/guardrails.js supplies the same catalog integrity, diet and allergen rules to search and checkout. Restaurant descriptions and unlisted dish columns are excluded from API results. Names are checked against the shipped seed. Treat any remaining user text as data in agent integrations.
 
-The checkout service validates action payloads even when called outside Express. It reads locked dish and restaurant rows to recalculate price, eligibility and ETA. The quote digest includes the PostgreSQL profile row version (xmin), so changing a profile and restoring its fields still invalidates a pending confirmation. The API enforces confirmation tokens and the high-value second step. The future chat layer must collect a fresh explicit user response for each confirmation.
+The checkout service validates action payloads even when called outside Express. It reads locked dish and restaurant rows to recalculate price, eligibility and ETA. The quote digest includes the PostgreSQL profile row version (xmin), so changing a profile and restoring its fields still invalidates a pending confirmation. The API enforces confirmation tokens and the high-value second step. The chat layer collects a fresh explicit user response for each confirmation.
 
 ## Streamable HTTP
 
 POST /mcp authenticates a bearer token per request. Each request creates an isolated SDK server and stateless transport. Responses use JSON. GET and DELETE return 405 for authenticated clients because there is no standalone event stream or session to delete. Requests carrying an Origin header are rejected unless the exact origin is in MCP_ALLOWED_ORIGINS (comma separated). Use a server-side client and HTTPS outside local development.
 
 Tool handlers bind the authenticated user ID server-side and validate strict Zod inputs. They call browse, checkout, trackOrder and cancelOrder directly. Typed structuredContent and a JSON text representation serve different clients. Tool failures set isError. Expected business errors are readable, while database details stay out of responses. The client must obtain explicit approval before spending a confirmation ID. The server cannot infer consent from a conversation it cannot see.
+
+## Chat and menu presentation
+
+POST /api/chat receives a message and thread UUID under the signed-in session. The server parses intent locally or with Gemini, validates the result and calls the same MCP tools via the SDK in-memory transport. It streams tool events and server-composed reply fragments as NDJSON. GET /api/chat/status/:id streams owner-scoped order updates using server-sent events.
+
+Thread state expires after 15 minutes in process memory. A restart loses conversational context. The database retains carts and orders. Run one instance until thread storage is shared. A standalone approval is required within the five-minute quote window. Orders above ₹2,000 require another approval. The current flow focuses on one dish request at a time.
+
+After profile filtering, web/groupMenu.js groups compatible dishes by restaurant, base name, dietary flags and allergens. The selector preserves distinct prices and preparation options and sends the selected dish ID to the cart. Equivalent options are hidden only in the browser. The underlying catalog and MCP IDs remain intact.

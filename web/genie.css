@@ -1,0 +1,166 @@
+.card.dish {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  align-content: start;
+}
+.dish select {
+  width: 100%;
+  font-size: 13px;
+  color: var(--green);
+  border-radius: 9px;
+  background: #f7f5eb;
+  border: 1px solid var(--line);
+  padding: 10px;
+}
+.dish .pair {
+  margin: 0;
+}
+.askGenie {
+  position: fixed;
+  bottom: 22px;
+  left: 5%;
+  z-index: 5;
+  box-shadow: 0 6px 24px #11291333;
+  background: var(--gold);
+  border: 1px solid #b4742466;
+  color: #093428;
+  font-size: 14px;
+  padding: 15px 22px;
+  border-radius: 50px;
+}
+.geniePanel {
+  margin: auto 2vw 2vh auto;
+  width: min(470px, 96vw);
+  height: min(780px, 95dvh);
+  max-height: 96dvh;
+  background: var(--cream);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.genieLayout {
+  display: grid;
+  height: 100%;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.genieLayout header {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 20px;
+  color: var(--gold);
+}
+.genieLayout header div {
+  flex: 1;
+}
+.genieLayout header small {
+  color: #fff9;
+}
+.genieLayout header strong {
+  font: 25px Georgia;
+}
+.genieLayout button[aria-pressed='true'] {
+  color: #e77825;
+}
+.thread {
+  padding: 22px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.thread p {
+  margin: 12px 0;
+}
+.thread .question {
+  background: var(--green);
+  color: white;
+  border-radius: 19px 19px 2px 19px;
+  margin: 20px 0 14px auto;
+  padding: 12px 16px;
+  width: fit-content;
+  max-width: 90%;
+}
+.thread summary {
+  font-size: 12px;
+  border: 0;
+  padding: 0;
+  color: #66746a;
+}
+.thread details small {
+  padding-top: 4px;
+  font: 11px monospace;
+}
+.quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+}
+.quick button {
+  font-size: 13px;
+  border-radius: 20px;
+  padding: 9px 14px;
+  border: 1px solid #a8b6a4;
+}
+.quick button:first-child {
+  background: #ffe5ac;
+}
+.bill {
+  padding: 14px;
+  border: 1px solid var(--line);
+  background: white;
+  border-radius: 14px;
+  margin: 12px 0;
+}
+.bill .pair,
+.composer .pair {
+  margin: 7px 0;
+  font-size: 14px;
+}
+.bill b {
+  padding: 4px 8px;
+  margin-bottom: 8px;
+}
+.composer {
+  padding: 12px 18px 18px;
+  background: #fffdf7;
+  border-top: 1px solid var(--line);
+}
+.composer form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 7px 7px 12px;
+  border-radius: 30px;
+  border: 1px solid #becabf;
+  background: white;
+}
+.composer input {
+  min-width: 0;
+  flex: 1;
+  font-size: 14px;
+}
+.composer form button:last-child {
+  background: var(--green);
+  color: white;
+  padding: 10px;
+  border-radius: 50%;
+}
+.genieLayout button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+@media (max-width: 420px) {
+  .askGenie,
+  .bag {
+    padding: 12px 14px;
+    font-size: 13px;
+  }
+  .genieLayout header {
+    gap: 10px;
+    padding: 16px;
+  }
+  .thread {
+    padding: 16px;
+  }
+}

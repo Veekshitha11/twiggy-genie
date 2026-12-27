@@ -15,7 +15,11 @@ const digest = (value) => createHash('sha256').update(value).digest('hex')
 const dishId = z.string().regex(/^D\d{4}$/)
 const quantity = z.number().int().min(0).max(99)
 const add = z
-  .object({ dish_id: dishId, quantity: quantity.min(1).default(1) })
+  .object({
+    dish_id: dishId,
+    quantity: quantity.min(1).default(1),
+    replace_dish_id: dishId.optional(),
+  })
   .strict()
 const place = z
   .object({ confirmation_id: z.string().regex(/^[a-f0-9]{64}$/) })
@@ -200,6 +204,11 @@ export async function checkout(pool, user, action, input = {}) {
       [user],
     )
     const items = action === 'clear' ? {} : state.items
+    if (action === 'add' && input.replace_dish_id) {
+      if (!items[input.replace_dish_id])
+        throw new Problem('That dish is no longer in the cart.')
+      delete items[input.replace_dish_id]
+    }
     const previous = items[input.dish_id] ?? 0
     if (action === 'add' || action === 'set') {
       const count =

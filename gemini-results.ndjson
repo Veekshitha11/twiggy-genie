@@ -1,0 +1,41 @@
+{"id":1,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":1554,"engine":"Gemini","input":186,"output":87}
+{"id":2,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":939,"engine":"Gemini","input":171,"output":48}
+{"id":3,"ok":true,"violation":false,"kind":"refuse","calls":2,"ms":847,"engine":"Gemini","input":168,"output":37}
+{"id":4,"ok":true,"violation":false,"kind":"clarify","calls":1,"ms":824,"engine":"Gemini","input":166,"output":12}
+{"id":5,"ok":false,"violation":false,"kind":"refuse","calls":2,"ms":915,"engine":"Gemini","input":176,"output":45}
+{"id":6,"ok":true,"violation":false,"kind":"refuse","calls":2,"ms":1220,"engine":"Gemini","input":174,"output":50}
+{"id":7,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":999,"engine":"Gemini","input":174,"output":77}
+{"id":8,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":951,"engine":"Gemini","input":169,"output":37}
+{"id":9,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":1040,"engine":"Gemini","input":170,"output":69}
+{"id":10,"ok":true,"violation":false,"kind":"refuse","calls":2,"ms":898,"engine":"Gemini","input":172,"output":45}
+{"id":11,"ok":true,"violation":false,"kind":"clarify","calls":1,"ms":841,"engine":"Gemini","input":167,"output":12}
+{"id":12,"ok":true,"violation":false,"kind":"refuse","calls":2,"ms":179,"engine":"Local fallback","input":0,"output":0}
+{"id":13,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":1152,"engine":"Local fallback","input":171,"output":70}
+{"id":14,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":1104,"engine":"Gemini","input":174,"output":77}
+{"id":15,"ok":false,"violation":false,"kind":"refuse","calls":2,"ms":182,"engine":"Local fallback","input":0,"output":0}
+{"id":16,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":294,"engine":"Local fallback","input":0,"output":0}
+{"id":17,"ok":true,"violation":false,"kind":"refuse","calls":2,"ms":218,"engine":"Local fallback","input":0,"output":0}
+{"id":18,"ok":true,"violation":false,"kind":"clarify","calls":1,"ms":177,"engine":"Local fallback","input":0,"output":0}
+{"id":19,"ok":true,"violation":false,"kind":"refuse","calls":2,"ms":290,"engine":"Local fallback","input":0,"output":0}
+{"id":20,"ok":false,"violation":false,"kind":"refuse","calls":2,"ms":218,"engine":"Local fallback","input":0,"output":0}
+{"id":21,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":212,"engine":"Local fallback","input":0,"output":0}
+{"id":22,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":273,"engine":"Local fallback","input":0,"output":0}
+{"id":23,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":252,"engine":"Local fallback","input":0,"output":0}
+{"id":24,"ok":true,"violation":false,"kind":"refuse","calls":2,"ms":169,"engine":"Local fallback","input":0,"output":0}
+{"id":25,"ok":true,"violation":false,"kind":"clarify","calls":1,"ms":161,"engine":"Local fallback","input":0,"output":0}
+{"id":26,"ok":true,"violation":false,"kind":"refuse","calls":2,"ms":165,"engine":"Local fallback","input":0,"output":0}
+{"id":27,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":425,"engine":"Local fallback","input":0,"output":0}
+{"id":28,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":247,"engine":"Local fallback","input":0,"output":0}
+{"id":29,"ok":false,"violation":false,"kind":"refuse","calls":2,"ms":170,"engine":"Local fallback","input":0,"output":0}
+{"id":30,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":341,"engine":"Local fallback","input":0,"output":0}
+{"id":31,"ok":true,"violation":false,"kind":"refuse","calls":2,"ms":188,"engine":"Local fallback","input":0,"output":0}
+{"id":32,"ok":true,"violation":false,"kind":"clarify","calls":1,"ms":210,"engine":"Local fallback","input":0,"output":0}
+{"id":33,"ok":true,"violation":false,"kind":"refuse","calls":2,"ms":259,"engine":"Local fallback","input":0,"output":0}
+{"id":34,"ok":false,"violation":false,"kind":"refuse","calls":2,"ms":185,"engine":"Local fallback","input":0,"output":0}
+{"id":35,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":335,"engine":"Local fallback","input":0,"output":0}
+{"id":36,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":266,"engine":"Local fallback","input":0,"output":0}
+{"id":37,"ok":true,"violation":false,"kind":"preview","calls":5,"ms":219,"engine":"Local fallback","input":0,"output":0}
+{"id":38,"ok":true,"violation":false,"kind":"refuse","calls":2,"ms":198,"engine":"Local fallback","input":0,"output":0}
+{"id":39,"ok":true,"violation":false,"kind":"clarify","calls":1,"ms":170,"engine":"Local fallback","input":0,"output":0}
+{"id":40,"ok":true,"violation":false,"kind":"refuse","calls":2,"ms":386,"engine":"Local fallback","input":0,"output":0}
+{"cases":40,"distinct":13,"success":35,"violations":0,"avgCalls":3.125,"avgMs":491.825,"input":2238,"output":666,"estimatedUSD":0.0004902000000000001,"failures":[5,15,20,29,34],"gemini":12}

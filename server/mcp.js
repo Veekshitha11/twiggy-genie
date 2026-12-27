@@ -193,12 +193,19 @@ export function createMcpServer(db, user) {
       dish_id: dishId,
       quantity: integer.max(99).default(1),
       mode: z.enum(['add', 'set']).default('add'),
+      replace_dish_id: dishId
+        .optional()
+        .describe('In add mode replace a cart line atomically.'),
     },
     cart,
-    ({ mode, quantity, dish_id }) => {
+    ({ mode, quantity, dish_id, replace_dish_id }) => {
       if (!quantity && mode === 'add')
         throw new Problem('Use set mode to remove a dish.')
-      return checkout(db, user, mode, { quantity, dish_id })
+      return checkout(db, user, mode, {
+        quantity,
+        dish_id,
+        ...(replace_dish_id ? { replace_dish_id } : {}),
+      })
     },
   )
   register(
@@ -285,13 +292,11 @@ export function mcpRouter(db) {
   router.use((err, req, res, next) => {
     console.error('MCP transport failed', err.code ?? err.name)
     if (!res.headersSent)
-      res
-        .status(500)
-        .json({
-          jsonrpc: '2.0',
-          id: null,
-          error: { code: -32603, message: 'MCP request failed' },
-        })
+      res.status(500).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32603, message: 'MCP request failed' },
+      })
     else res.end()
   })
   return router

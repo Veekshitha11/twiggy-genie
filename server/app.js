@@ -1,3 +1,4 @@
+import { chatRouter } from './chat.js'
 import { mcpRouter } from './mcp.js'
 import { orders } from './orders.js'
 import { restaurants as restaurantRoutes } from './restaurants.js'
@@ -14,13 +15,15 @@ app.use(express.json({ limit: '32kb' }))
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }))
 
-const cities = [...new Set(restaurants.map(r => r.city))].sort()
-const summary = cities.map(city => {
-  const ids = new Set(restaurants.filter(r => r.city === city).map(r => r.id))
+const cities = [...new Set(restaurants.map((r) => r.city))].sort()
+const summary = cities.map((city) => {
+  const ids = new Set(
+    restaurants.filter((r) => r.city === city).map((r) => r.id),
+  )
   return {
     city,
     restaurants: ids.size,
-    dishes: dishes.filter(d => ids.has(d.restaurant_id)).length,
+    dishes: dishes.filter((d) => ids.has(d.restaurant_id)).length,
   }
 })
 
@@ -30,11 +33,16 @@ app.get('/api/catalog/summary', async (req, res) => {
     const cities = pool ? await databaseSummary(pool) : summary
     res.set('X-Catalog-Source', pool ? 'postgres' : 'json').json(cities)
   } catch {
-    res.status(503).json({ error: 'Catalog unavailable. Check database setup.' })
+    res
+      .status(503)
+      .json({ error: 'Catalog unavailable. Check database setup.' })
   }
 })
 app.use('/mcp', mcpRouter(pool))
 app.use('/api', accounts(pool))
 app.use('/api/restaurants', restaurantRoutes(pool))
 app.use('/api', orders(pool))
-app.use('/api', (req, res) => res.status(404).json({ error: 'Unknown endpoint' }))
+app.use('/api/chat', chatRouter(pool))
+app.use('/api', (req, res) =>
+  res.status(404).json({ error: 'Unknown endpoint' }),
+)

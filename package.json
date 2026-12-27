@@ -17,7 +17,10 @@
     "dev": "node --env-file-if-exists=.env server/index.js --dev",
     "build": "vite build",
     "db:seed": "node --env-file=.env server/seed.js",
-    "db:auth": "node --env-file=.env server/migrate-auth.js"
+    "db:auth": "node --env-file=.env server/migrate-auth.js",
+    "eval": "node scripts/eval.js",
+    "eval:gemini": "node --env-file=.env scripts/eval.js --gemini",
+    "db:orders": "node --env-file=.env server/migrate-orders.js"
   },
   "name": "twiggy-genie",
   "version": "0.1.0",

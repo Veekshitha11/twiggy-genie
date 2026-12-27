@@ -1,3 +1,5 @@
+import DishCard from './DishCard'
+import { groupMenu } from './groupMenu.js'
 import React, { useEffect, useState } from 'react'
 import {
   Clock3,
@@ -150,32 +152,16 @@ export default function Browse({ profile, filter, reset, city, addDish }) {
                 <ChevronRight size={17} />
               </button>
             ))}
-            {data.dishes?.map((d) => (
-              <article key={d.id} className="card">
-                <span>
-                  <small>
-                    {d.veg_type} · Spice {d.spice_level}/5 · {d.eta_minutes} min
-                  </small>
-                  <strong>
-                    {d.name} · ₹{d.price}
-                  </strong>
-                  <small>
-                    Allergens:{' '}
-                    {d.allergens
-                      .map((a) => a.replaceAll('_', ' '))
-                      .join(', ') || 'none listed'}
-                  </small>
-                </span>
-                {city === profile.city && data.restaurant.is_open && (
-                  <button
-                    className="addDish"
-                    aria-label={'Add ' + d.name}
-                    onClick={() => addDish(d.id)}
-                  >
-                    + Add
-                  </button>
-                )}
-              </article>
+            {groupMenu(data.dishes ?? []).map((group) => (
+              <DishCard
+                key={group.key}
+                group={group}
+                add={
+                  city === profile.city && data.restaurant.is_open
+                    ? addDish
+                    : null
+                }
+              />
             ))}
           </div>
           {!(data.dishes ?? data.restaurants).length && (

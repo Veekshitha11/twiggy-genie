@@ -1,3 +1,4 @@
+import Genie from './Genie'
 import Cart from './Cart'
 import React, { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -221,6 +222,13 @@ function App() {
           )}
         </div>
       </main>
+      {user && !preview && (
+        <Genie
+          key={JSON.stringify(user)}
+          city={user.city}
+          sync={() => cart.current?.refresh()}
+        />
+      )}
       {user && <Cart key={JSON.stringify(user)} ref={cart} />}
       <dialog
         ref={dialog}

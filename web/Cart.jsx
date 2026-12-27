@@ -100,7 +100,13 @@ export default function Cart({ ref }) {
     if (dish_id) run('cart/items', { dish_id })
     else run('cart')
   }
-  useImperativeHandle(ref, () => ({ add: show }))
+  useImperativeHandle(ref, () => ({
+    add: show,
+    refresh: async () => {
+      const next = await api('cart')
+      if (next) setCart(next)
+    },
+  }))
   function change(item, n) {
     run('cart/items/' + item.dish_id, { quantity: n }, 'PUT')
   }
