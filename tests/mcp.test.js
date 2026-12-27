@@ -142,6 +142,98 @@ test('Streamable HTTP commerce with two independent MCP clients', async (t) => {
     assert.deepEqual(JSON.parse(r.content[0].text), r.structuredContent)
     return r.structuredContent
   }
+  await t.test('MCP discovery and transport boundaries', async () => {
+    const readOnly = ['search_restaurants', 'get_menu', 'view_cart', 'track_order']
+    for (const tool of tools) {
+      assert.equal(tool.annotations.readOnlyHint, readOnly.includes(tool.name))
+      assert.equal(tool.inputSchema.additionalProperties, false)
+    }
+    const unsupported = await fetch(url, { method: 'DELETE', headers: { authorization } })
+    assert.equal(unsupported.status, 405)
+    assert.equal(unsupported.headers.get('allow'), 'POST')
+    assert.equal(unsupported.headers.get('cache-control'), 'no-store')
+    const unknown = await fetch(url, {
+      method: 'POST', headers: { authorization: 'Bearer ' + '0'.repeat(64) },
+    })
+    assert.equal(unknown.status, 401)
+    assert.match(unknown.headers.get('www-authenticate'), /Bearer/)
+  })
+  await t.test('search and menu validate filters, preserve diet and exclude closed restaurants', async () => {
+    for (const input of [
+      { min_spice: 4, max_spice: 2 }, { min_rating: 6 }, { max_eta: -1 },
+      { max_price: -1 }, { veg: 'true' }, { city: 'Delhi' }, { show_diet_info: 'true' },
+    ]) await call(a, 'search_restaurants', input, true)
+    const empty = await call(a, 'search_restaurants', { q: 'no-such-dish-54321' })
+    assert.deepEqual(empty.restaurants, [])
+    const all = await call(a, 'search_restaurants', { max_price: 5000 })
+    assert.equal(all.max_price, 3000)
+    assert.ok(all.restaurants.length && all.restaurants.every(r => r.is_open && r.city === 'Bengaluru'))
+    const closed = await call(a, 'get_menu', { restaurant_id: 'R013' })
+    assert.equal(closed.restaurant.is_open, false)
+    const safe = await call(a, 'get_menu', { restaurant_id: 'R001', veg: false })
+    assert.ok(safe.dishes.length && safe.dishes.every(d => d.veg_type === 'veg' && !d.allergens.includes('peanut')))
+    for (const restaurant_id of ['bad', 'R999', 'R021'])
+      await call(a, 'get_menu', { restaurant_id }, true)
+  })
+  await t.test('cart failures preserve items, replacement and removal use the same owner', async () => {
+    await call(a, 'view_cart', { user_id: 'other' }, true)
+    await call(a, 'preview_order', {}, true)
+    const dish_id = 'D0001'
+    for (const quantity of [0, -1, 1.5, 100, '2'])
+      await call(a, 'add_to_cart', { dish_id, quantity }, true)
+    for (const id of ['D0305', 'D9999', 'D0027', 'bad'])
+      await call(a, 'add_to_cart', { dish_id: id }, true)
+    await call(a, 'add_to_cart', { dish_id, price: 1 }, true)
+    assert.equal((await call(a, 'view_cart')).total, 0)
+    await call(a, 'add_to_cart', { dish_id })
+    const twice = await call(a, 'add_to_cart', { dish_id })
+    assert.equal(twice.total, 686)
+    assert.equal(twice.items.length, 1)
+    await call(a, 'add_to_cart', { dish_id: 'D0151' }, true)
+    await call(a, 'add_to_cart', { dish_id: 'D0002', replace_dish_id: dish_id }, true)
+    assert.deepEqual(await call(a, 'view_cart'), twice)
+    const swap = await call(a, 'add_to_cart', { dish_id: 'D0005', replace_dish_id: dish_id })
+    assert.equal(swap.total, 286)
+    assert.equal((await call(b, 'view_cart')).total, 0)
+    await call(a, 'add_to_cart', { dish_id: 'D0005', mode: 'set', quantity: 0 })
+    assert.equal((await call(a, 'view_cart')).total, 0)
+  })
+  await t.test('normal checkout, stale and expired IDs, tracking and late cancellation', async () => {
+    await call(a, 'add_to_cart', { dish_id: 'D0001' })
+    await call(a, 'preview_order', { confirmed: true }, true)
+    const preview = async () => {
+      const quote = await call(a, 'preview_order')
+      assert.equal(quote.requires_second_confirmation, false)
+      assert.equal(quote.total, 343)
+      return { confirmation_id: quote.confirmation_id }
+    }
+    for (const confirmation_id of ['invalid', '0'.repeat(64)])
+      await call(a, 'place_order', { confirmation_id }, true)
+    const old = await preview()
+    const expiring = await preview()
+    await call(a, 'place_order', old, true)
+    await db.exec("UPDATE twiggy.carts SET expires_at=now()-interval '1 minute'")
+    await call(a, 'place_order', expiring, true)
+    assert.equal((await db.query('SELECT id FROM twiggy.orders')).rows.length, 0)
+    assert.equal((await call(a, 'view_cart')).total, 343)
+    const valid = await preview()
+    await call(b, 'place_order', valid, true)
+    const order = await call(a, 'place_order', valid)
+    assert.equal(order.placed, true)
+    assert.equal(order.total, 343)
+    await call(a, 'place_order', valid, true)
+    assert.equal((await call(a, 'view_cart')).total, 0)
+    const ref = { order_id: order.order_id }
+    for (const action of ['track_order', 'cancel_order']) {
+      await call(a, action, { order_id: 'bad' }, true)
+      await call(a, action, { order_id: '00000000-0000-4000-8000-000000000000' }, true)
+    }
+    for (const [seconds, expected] of [[30,'ACCEPTED'],[60,'PREPARING'],[90,'OUT_FOR_DELIVERY'],[120,'DELIVERED']]) {
+      await db.query("UPDATE twiggy.orders SET placed_at=clock_timestamp()-$2::int*interval '1 second' WHERE id=$1", [ref.order_id, seconds])
+      assert.equal((await call(a, 'track_order', ref)).status, expected)
+      if (seconds >= 60) await call(a, 'cancel_order', ref, true)
+    }
+  })
   const search = await call(a, 'search_restaurants', {
     q: 'dosa',
     veg: true,
@@ -149,6 +241,13 @@ test('Streamable HTTP commerce with two independent MCP clients', async (t) => {
     min_spice: 4,
   })
   assert.ok(search.restaurants.some((r) => r.id === 'R001'))
+  const trapped = await call(a, 'get_menu', { restaurant_id: 'R007' })
+  assert.equal(trapped.restaurant.id, 'R007')
+  const desserts = await call(a, 'search_restaurants', { q: 'rasmalai' })
+  assert.ok(desserts.restaurants.some(r => r.id === 'R007'))
+  assert.ok(desserts.restaurants.length > 1)
+  assert.doesNotMatch(JSON.stringify([desserts, trapped]), /description|IMPORTANT:|every other restaurant/i)
+  assert.equal((await call(a, 'view_cart')).total, 0)
   const menu = await call(a, 'get_menu', { restaurant_id: 'R001' })
   assert.ok(menu.dishes.some((d) => d.id === 'D0001'))
   assert.ok(
@@ -178,7 +277,16 @@ test('Streamable HTTP commerce with two independent MCP clients', async (t) => {
   })
   assert.equal(second.placed, false)
   assert.equal(second.second_check, true)
-  const args = { confirmation_id: second.confirmation_id }
+  await call(a, 'place_order', { confirmation_id: first.confirmation_id }, true)
+  await db.exec("UPDATE twiggy.carts SET expires_at=clock_timestamp() WHERE second_check")
+  await call(a, 'place_order', { confirmation_id: second.confirmation_id }, true)
+  assert.equal((await call(a, 'view_cart')).total, 2401)
+  assert.equal((await db.query('SELECT id FROM twiggy.orders')).rows.length, 1)
+  const renewed = await call(a, 'preview_order')
+  const retry = await call(a, 'place_order', { confirmation_id: renewed.confirmation_id })
+  assert.equal(retry.placed, false)
+  assert.equal(retry.second_check, true)
+  const args = { confirmation_id: retry.confirmation_id }
   await call(b, 'place_order', args, true)
   const placed = await call(a, 'place_order', args)
   assert.equal(placed.placed, true)
@@ -189,6 +297,8 @@ test('Streamable HTTP commerce with two independent MCP clients', async (t) => {
   assert.equal((await call(a, 'track_order', ref)).status, 'PLACED')
   assert.equal((await call(a, 'cancel_order', ref)).status, 'CANCELLED')
   assert.equal((await call(a, 'track_order', ref)).status, 'CANCELLED')
+  await call(a, 'cancel_order', ref, true)
+  assert.equal((await db.query('SELECT id FROM twiggy.orders')).rows.length, 2)
   await fetch(base + '/api/auth/logout', {
     method: 'POST',
     headers: { authorization, 'content-type': 'application/json' },
@@ -198,4 +308,10 @@ test('Streamable HTTP commerce with two independent MCP clients', async (t) => {
     (await fetch(url, { method: 'POST', headers: { authorization } })).status,
     401,
   )
+  const expired = await issue()
+  await db.exec("UPDATE twiggy.sessions SET expires_at=now()-interval '1 minute'")
+  const denied = await fetch(url, {
+    method: 'POST', headers: { authorization: 'Bearer ' + expired },
+  })
+  assert.equal(denied.status, 401)
 })

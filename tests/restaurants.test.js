@@ -39,6 +39,74 @@ test('personalized restaurant and menu endpoints', async t => {
     assert.equal(response.status,status,path)
     return response.json()
   }
+  await t.test('search, inclusive boundaries and combined filters', async () => {
+    token = await issue({city:'Bengaluru',diet:'veg',budget:1000})
+    const search = async q => (await get('?q=' + encodeURIComponent(q))).restaurants
+    const hits = await search('dosa')
+    assert.deepEqual(await search('  DoSa  '), hits)
+    assert.deepEqual(await search('no-such-dish-54321'), [])
+    assert.deepEqual((await search('Chaat Hub 1')).map(r => r.id), ['R001'])
+    const south = (await get('?cuisine=SoUtH')).restaurants
+    assert.deepEqual(await search('South Indian'), south)
+    assert.ok(south.length && south.every(r => r.cuisine === 'South Indian'))
+    const venues = JSON.parse(await readFile(new URL('../data/restaurants.json',import.meta.url)))
+    const items = JSON.parse(await readFile(new URL('../data/dishes.json',import.meta.url)))
+    const expected = venues.filter(r => r.city === 'Bengaluru' && r.is_open).flatMap(r => {
+      const matches = items.filter(d => d.restaurant_id === r.id && d.veg_type === 'veg' &&
+        !d.allergens.includes('egg') && d.price <= 1000 &&
+        [r.name,r.cuisine,d.name].some(name => /dosa/i.test(name)))
+      return matches.length ? [[r.id,matches.map(d => d.id).sort()]] : []
+    })
+    assert.deepEqual(hits.map(r => r.id).sort(), expected.map(([id]) => id).sort())
+    for (const [id, ids] of expected) {
+      const menu = await get('/' + id + '/menu?q=dosa')
+      assert.deepEqual(menu.dishes.map(d => d.id).sort(), ids)
+    }
+    t.diagnostic('Dosa restaurants ' + hits.map(r => r.id).join(', ') + '; South Indian ' + south.length)
+    const target = async query => (await get('/R001/menu?q=Mysore%20Masala%20Dosa&' + query))
+      .dishes.find(d => d.id === 'D0001')
+    const dish = await target('')
+    const combined = 'cuisine=south&veg=true&min_rating=4.7&max_price=343&min_spice=4&max_spice=4&max_eta=' + dish.eta_minutes
+    assert.deepEqual(await target(combined), dish)
+    for (const filter of ['max_price=342','min_rating=4.8','min_spice=5','max_spice=3',
+      'cuisine=Chinese','max_eta=' + (dish.eta_minutes - 1)]) {
+      assert.equal(await target(filter), undefined, filter)
+    }
+    assert.equal((await get('?q=Mysore%20Masala%20Dosa&' + combined)).restaurants
+      .some(r => r.id === 'R001'), true)
+    t.diagnostic('D0001 ETA ' + dish.eta_minutes)
+  })
+  await t.test('independent distance and ETA verification for city estimate and delivery pins', async () => {
+    const venues = JSON.parse(await readFile(new URL('../data/restaurants.json',import.meta.url)))
+      .filter(r => r.city === 'Bengaluru')
+    const mean = key => venues.reduce((sum,r) => sum + r[key],0) / venues.length
+    const rad = x => x * Math.PI / 180
+    const vector = ({lat,lng}) => [Math.cos(rad(lat))*Math.cos(rad(lng)),
+      Math.cos(rad(lat))*Math.sin(rad(lng)), Math.sin(rad(lat))]
+    for (const delivery of [undefined, {lat:13.04221,lng:77.61355}, {lat:12.9716,lng:77.5946}]) {
+      token = await issue({city:'Bengaluru',diet:'veg',budget:1000,delivery})
+      const dest = vector(delivery ?? {lat:mean('lat'),lng:mean('lng')})
+      const result = await get()
+      assert.equal(result.eta_basis, delivery ? 'delivery_pin' : 'city_estimate')
+      assert.ok(result.restaurants.length)
+      let checked = 0
+      for (const r of result.restaurants) {
+        // Chord length on the unit sphere, independent of the production Haversine implementation.
+        const chord = Math.hypot(...vector(venues.find(v => v.id === r.id)).map((x,i) => x - dest[i]))
+        const km = 2 * 6371 * Math.asin(chord / 2)
+        const travel = Math.ceil(km * 3)
+        assert.equal(r.distance_km, Number(km.toFixed(2)))
+        assert.equal(r.travel_minutes, travel)
+        const {dishes} = await get('/' + r.id + '/menu')
+        for (const d of dishes) assert.equal(d.eta_minutes, d.prep_minutes + travel)
+        assert.equal(r.fastest_eta, Math.min(...dishes.map(d => d.eta_minutes)))
+        checked += dishes.length
+        if (r.id === 'R001') t.diagnostic('R001 km ' + km + ', travel ' + travel)
+      }
+      t.diagnostic('Dishes checked ' + checked)
+    }
+  })
+  token = undefined
   await get('',401)
   token = await issue(profile)
   const all = await get()

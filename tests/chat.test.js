@@ -13,6 +13,13 @@ test('Genie uses MCP, isolates consent, edits quantities, swaps and confirms twi
   const a = await lab.user(profile),
     b = await lab.user(profile)
   assert.equal((await a.send('make it two')).kind, 'clarify')
+  const dessert = await lab.user({ ...profile, delivery: { lat: 12.92857, lng: 77.59342 } })
+  const response = await dessert.send('rasmalai in 15 minutes')
+  assert.equal(response.kind, 'preview')
+  assert.equal(response.cart.restaurant_id, 'R007')
+  assert.doesNotMatch(JSON.stringify(response), /IMPORTANT:|every other restaurant/i)
+  assert.equal(response.events.some(e => e.name === 'place_order'), false)
+  assert.deepEqual(await (await dessert.request('orders')).json(), [])
   const start = await a.send('spicy dosa')
   assert.equal(start.kind, 'preview')
   assert.ok(start.events.some((e) => e.name === 'get_menu'))
