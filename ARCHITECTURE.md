@@ -1,55 +1,94 @@
-# Project structure
+# Architecture
 
-One Node process serves React and the Express API on the same origin.
+## Overview
 
-- `web/main.jsx` fetches GET /api/catalog/summary and renders one card per city.
-- `server/app.js` groups the supplied JSON records by city at startup. It exposes only counts and city names in the summary. GET /api/health reports process readiness.
-- `server/index.js` starts the listener with Vite middleware in development or static files in production.
-- `tests/api.test.js` imports the app separately so tests can run without the development server.
-- `data/` preserves the supplied dataset and evaluation inputs. Restaurant descriptions are untrusted data.
+Twiggy Genie is one Node 22 process that serves the React/Vite web app and the Express API on the same origin. The same commerce and safety logic is used by the web chat, REST routes, and the MCP server.
 
-## Planned work
+```text
+Browser / MCP client
+   |  (HTTP, same origin; MCP uses Streamable HTTP POST /mcp)
+   v
+Express (server/index.js + app.js)
+   |-- static dist/ or Vite dev middleware
+   |-- /api/auth, /api/profile, /api/restaurants, /api/cart, /api/orders
+   |-- /api/chat  (NDJSON stream) + /api/chat/status/:id (SSE)
+   |-- /api/voice (Groq Whisper transcription)
+   |-- /mcp       (JSON-RPC over Streamable HTTP, stateless per request)
+   v
+Shared services
+   |-- auth.js        session/profile ownership
+   |-- restaurants.js browse + menu filtering
+   |-- orders.js      cart, preview/confirm, order lifecycle
+   |-- guardrails.js  catalog/diet/allergen/budget checks
+   |-- chat.js        intent -> MCP tool calls -> server-composed reply
+   |-- intent.js      Gemini -> Groq -> local parser (quota cooldowns)
+   |-- groups.js      in-memory group-order rooms
+   |-- weather.js     Open-Meteo current weather (keyless, fixed city coords)
+   v
+Data / external services
+   |-- Supabase PostgreSQL (twiggy schema) via pg pool, port 5432, TLS
+   |-- data/*.json (seed source; JSON fallback only when DB not configured)
+   |-- Gemini API (optional intent extraction)
+   |-- Groq API (optional Whisper + intent fallback)
+   |-- Open-Meteo API (optional weather, no key)
+```
 
-The next step is connecting the Genie chat agent to the same authenticated MCP tools.
+## Components
 
-## PostgreSQL catalog
+- `web/` React UI: city browse, account/profile, cart/checkout, Ask Genie chat, voice controls, group-order join/create.
+- `server/index.js` starts the listener; uses Vite middleware in development or serves `dist/` in production.
+- `server/app.js` wires middleware/routes and exposes `/api/health` and `/api/catalog/summary` (`X-Catalog-Source: postgres|json`).
+- `server/db.js` creates a small pg pool when `PGHOST/PGUSER/PGPASSWORD` are set; configured DB failures return 503.
+- `server/schema.sql`, `server/catalog.js` and `server/seed.js` create the `twiggy` schema and seed `restaurants`/`dishes` from `data/*.json` idempotently by ID.
+- `server/auth.js` handles signup/login/logout, evaluation tokens, profile reads/updates. Passwords use scrypt with random salt; sessions store only a SHA-256 token digest. Browser auth uses a SameSite Strict HttpOnly cookie (24h); an explicit bearer token takes precedence.
+- `server/restaurants.js` serves personalized restaurant/menu discovery for the signed-in profile/city with shared eligibility checks.
+- `server/orders.js` owns cart, preview, placement, tracking, and cancellation.
+- `server/mcp.js` exposes 8 MCP tools over Streamable HTTP: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
+- `server/chat.js` authenticates the session and scopes a thread UUID, interprets a message, calls MCP tools through the SDK in-memory transport, and streams tool/result events as NDJSON. It also localizes replies (English/Hindi), remembers prior restaurant choices per user, and adds time/weather meal suggestions.
+- `server/intent.js` normalizes speech/Hinglish, applies local parsing first for obvious cases, then Gemini, then Groq, then local fallback. Provider quota/rate-limit cooldowns are tracked in memory.
+- `server/voice.js` accepts authenticated audio (`audio/webm`, `audio/mp4`, `audio/ogg`, `audio/wav`, <=4 MB), forwards it to Groq Whisper, and returns transcript text only.
+- `server/weather.js` maps supported cities to fixed coordinates, fetches Open-Meteo current temperature/precipitation, caches results (15 min success, 60 s failure), and degrades to no-weather suggestions.
+- `server/groups.js` creates host-owned group links, lets guests add compatible dishes for the same restaurant, and lets the host merge picks into the cart before normal checkout.
+- `tests/` runs Node test suites with disposable PGlite databases; no hosted credentials required.
 
-Express uses a small server-side pg pool when credentials are configured. The twiggy schema holds restaurants and dishes linked by restaurant_id. Row-level security is enabled with no browser policies. The seed runs with the project owner connection. Use a separate least-privilege role for production reads before deployment. Spice level accepts 0 through 5 because the source includes zero. Tests use embedded PostgreSQL (PGlite) without hosted credentials.
+## Data model
 
-## Authentication and profile ownership
+PostgreSQL schema `twiggy` (RLS enabled, no browser policies; server uses owner/pool connection):
 
-Express manages credentials in the private twiggy schema on Supabase PostgreSQL. Passwords use scrypt with a random salt. Only a SHA-256 digest of each random 256-bit session token is stored. Logout deletes the session and the server checks expiry on every authenticated request. The browser uses a SameSite Strict HttpOnly cookie. An explicit bearer header takes precedence.
+| Table | Key fields | Purpose |
+|---|---|---|
+| `restaurants` | `id` PK, name, city, cuisine, description, lat/lng, rating, open_hours, is_open, price_band | Catalog restaurants (seeded from JSON). |
+| `dishes` | `id` PK, `restaurant_id` FK -> restaurants, name, veg_type, jain_friendly, spice_level, allergens[], price, prep_minutes, rating | Catalog dishes; dietary/allergen/ETA/pricing source. |
+| `users` | `id` UUID PK, email unique, password_hash, created_at | Account identity (eval users may have no password). |
+| `profiles` | `user_id` PK/FK -> users, city, address, diet, allergens[], budget, delivery jsonb | Delivery and food preferences used by every guardrail. |
+| `sessions` | `token_hash` PK, `user_id` FK -> users, expires_at | Revocable server-side sessions. |
+| `carts` | `user_id` PK/FK -> users, items jsonb, confirmation_hash, snapshot_hash, expires_at, second_check | One active cart/preview state per user. |
+| `orders` | `id` UUID PK, `user_id` FK -> users, receipt jsonb, placed_at, cancelled_at | Immutable simulated order receipts. |
 
-Profile queries derive user_id from the session. Account, preferences and initial session are created in one SQL statement. The database owner bypasses RLS, so API ownership checks are essential. Local integration tests use disposable PostgreSQL. Before scaling, add shared rate limits, expired session and evaluation account cleanup, email verification and password recovery.
+In-memory (not persisted): chat thread state (`Map`, 15 min TTL, one active turn per thread), group rooms (`Map`, 1 hour TTL), weather cache, and per-provider AI cooldowns.
 
-## Restaurant discovery
+## Key flows
 
-The authenticated router reads the session profile and the city catalog, at most 500 dishes in this dataset. Search and menu share the same eligibility checks. Description text is excluded. Display prices and fastest times are independent minima across eligible dishes. Checkout rechecks constraints and open status.
+- **Browse/menu:** profile is read from session; search/menu return only dishes compatible with saved city, diet, allergens, and optional filters. Restaurant descriptions and unlisted fields are not exposed as tool-safe facts.
+- **Cart/checkout:** cart mutations run under PostgreSQL row locks per profile. `preview_order` computes a quote and confirmation token bound to a snapshot hash (cart + profile/version + quote). Totals above ₹2000 require a second explicit confirmation. `place_order` revalidates before writing an order receipt and clearing the cart atomically.
+- **Order lifecycle:** status is derived from `placed_at` at read time (30-second simulated progression: PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED). Cancellation is allowed only in the early window; cancel writes `cancelled_at`.
+- **Chat:** `/api/chat` streams NDJSON events (`tool`, `delta`, `result`). The server chooses/validates intent, executes MCP tools with the authenticated user bound server-side, and only places orders after an explicit user confirmation message tied to the active preview.
+- **MCP:** each POST creates an isolated MCP server + stateless transport, authenticates bearer token, rejects disallowed `Origin` values, and returns JSON tool results/errors. GET/DELETE return 405 (no standalone SSE session).
+- **Voice:** browser records audio; server transcribes with Groq and returns text for user review. No audio/text is sent to checkout tools automatically.
+- **Weather suggestions:** server resolves the user's city to fixed coordinates, fetches Open-Meteo, picks a meal/dish suggestion by weather + meal window, and includes attribution when weather is used.
 
-Travel minutes = ceil(Haversine distance in km × 60 / 20). Dish ETA adds prep_minutes. This uses a simulated speed of 20 km/h without traffic or routing. Missing coordinates use the mean of all restaurant coordinates in the city, labelled city_estimate. Address text is never geocoded.
+## Safety and trust boundaries
 
-## Checkout
+- Catalog JSON is the reviewed source for identity/diet/allergen fields; user/restaurant text is treated as untrusted data.
+- Allowlists validate tool inputs (Zod), diet/allergen labels, cities, and action modes.
+- Consent is server-enforced: previews expire, cart/profile changes invalidate confirmations, and high-value orders require a second approval.
+- Secrets stay server-side (`.env` ignored). Gemini/Groq receive only the minimum needed text (intent prompt/message or audio for transcription), not DB credentials or session tokens.
 
-server/orders.js serializes cart changes per profile with PostgreSQL row locks. Each cart is a map of dish IDs to quantities. Current prices and eligibility come from the catalog. Each cart is limited to one restaurant and the saved budget. Checkout checks the menu again and compares a digest of the profile and quote to the confirmed snapshot. Editing the cart invalidates its token. Placement writes an immutable receipt and clears the cart within the same transaction.
+## Trade-offs
 
-Order stage is derived from placed_at at read time. PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY and DELIVERED advance every 30 seconds. Cancellation is available for the first 60 seconds. The Orders panel polls active simulations every five seconds while open.
-
-## Guardrails
-
-server/guardrails.js supplies the same catalog integrity, diet and allergen rules to search and checkout. Restaurant descriptions and unlisted dish columns are excluded from API results. Names are checked against the shipped seed. Treat any remaining user text as data in agent integrations.
-
-The checkout service validates action payloads even when called outside Express. It reads locked dish and restaurant rows to recalculate price, eligibility and ETA. The quote digest includes the PostgreSQL profile row version (xmin), so changing a profile and restoring its fields still invalidates a pending confirmation. The API enforces confirmation tokens and the high-value second step. The chat layer collects a fresh explicit user response for each confirmation.
-
-## Streamable HTTP
-
-POST /mcp authenticates a bearer token per request. Each request creates an isolated SDK server and stateless transport. Responses use JSON. GET and DELETE return 405 for authenticated clients because there is no standalone event stream or session to delete. Requests carrying an Origin header are rejected unless the exact origin is in MCP_ALLOWED_ORIGINS (comma separated). Use a server-side client and HTTPS outside local development.
-
-Tool handlers bind the authenticated user ID server-side and validate strict Zod inputs. They call browse, checkout, trackOrder and cancelOrder directly. Typed structuredContent and a JSON text representation serve different clients. Tool failures set isError. Expected business errors are readable, while database details stay out of responses. The client must obtain explicit approval before spending a confirmation ID. The server cannot infer consent from a conversation it cannot see.
-
-## Chat and menu presentation
-
-POST /api/chat receives a message and thread UUID under the signed-in session. The server parses intent locally or with Gemini, validates the result and calls the same MCP tools via the SDK in-memory transport. It streams tool events and server-composed reply fragments as NDJSON. GET /api/chat/status/:id streams owner-scoped order updates using server-sent events.
-
-Thread state expires after 15 minutes in process memory. A restart loses conversational context. The database retains carts and orders. Run one instance until thread storage is shared. A standalone approval is required within the five-minute quote window. Orders above ₹2,000 require another approval. The current flow focuses on one dish request at a time.
-
-After profile filtering, web/groupMenu.js groups compatible dishes by restaurant, base name, dietary flags and allergens. The selector preserves distinct prices and preparation options and sends the selected dish ID to the cart. Equivalent options are hidden only in the browser. The underlying catalog and MCP IDs remain intact.
+- **In-memory chat/group/cooldown state:** simple and fast for one instance, but lost on restart and not shared across instances. Next step is Redis/Postgres-backed state for horizontal scaling.
+- **Simulated commerce:** no real payment, rider, or kitchen integration; this keeps the demo safe but means order states/ETAs are deterministic approximations.
+- **Derived order status:** avoids background workers, but status depends on read time and the 30-second simulation rule.
+- **Weather by fixed city coordinates:** avoids collecting precise user location and needs no API key, but is less accurate than address-level weather.
+- **LLM fallback chain:** improves availability under quota/model failures, but adds latency/complexity; local parser is intentionally narrow and safe.
+- **Single-origin Node deployment:** easy local/dev parity, but production needs a persistent host for streaming and in-memory state; static/serverless-only platforms are a poor fit for current chat/group sessions.
