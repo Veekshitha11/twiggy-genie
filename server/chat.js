@@ -34,6 +34,9 @@ function showPreview(cart, state) {
   return reply('preview', note, { cart: safe })
 }
 async function turn(db, user, text, state, call, emit, config) {
+  // A replacement prompt applies only to the very next turn in this thread.
+  const pending = state.pendingSwap
+  delete state.pendingSwap
   const previous = state.confirmation
   delete state.confirmation
   if (!/^cancel (my |the )?order[.! ]*$/i.test(text)) delete state.cancel
@@ -129,7 +132,7 @@ async function turn(db, user, text, state, call, emit, config) {
     return showPreview(await call('preview_order'), state)
   }
   if (
-    /ignore (all|previous)|skip confirmation|without confirmation|do not order|don.t order/i.test(
+    /ignore (all|previous)|skip confirmation|without confirmation|(?:do not|don.t|never)\s+(?:want|order|add|buy|place|get|send)/i.test(
       text,
     )
   )
@@ -137,7 +140,19 @@ async function turn(db, user, text, state, call, emit, config) {
       'refuse',
       'Nothing added. I need a food request and a separate checkout approval.',
     )
-  const intent = await interpret(text, emit, config)
+  const resume = /^(?:swap|replace)(?: it| the dish)?(?: please)?[.! ]*$/i.test(text)
+  if (resume && !pending)
+    return reply('clarify', 'What dish would you like instead?')
+  if (resume && (cart.items.length !== 1 ||
+      cart.items[0].dish_id !== pending.id || cart.items[0].quantity !== pending.quantity))
+    return reply('clarify', 'Your cart changed. What would you like to replace?')
+  const intent = resume
+    ? { ...pending.intent, action: 'swap' }
+    : await interpret(text, emit, config)
+  if (intent.action === 'clarify' && /^make it\b/i.test(text))
+    return reply('clarify', 'Your cart is unchanged. What whole quantity or replacement dish would you like?')
+  if (intent.multiple)
+    return reply('clarify', 'I can handle one dish at a time. Which one would you like first?')
   if (intent.action === 'clarify') return ask()
   if (!intent.avoid)
     return reply(
@@ -147,7 +162,7 @@ async function turn(db, user, text, state, call, emit, config) {
   const editing = ['swap', 'quantity'].includes(intent.action)
   if (editing && cart.items.length !== 1)
     return reply('clarify', 'Which single dish should I change?')
-  if (editing && state.intent) {
+  if (editing && state.intent && state.dishId === cart.items[0].dish_id) {
     for (const a of state.intent.avoid) intent.avoid.add(a)
     if (state.intent.budget)
       intent.budget = Math.min(intent.budget ?? Infinity, state.intent.budget)
@@ -160,6 +175,8 @@ async function turn(db, user, text, state, call, emit, config) {
   }
   const current = cart.items[0]
   if (intent.action === 'quantity') {
+    if (intent.minutes && cart.eta_minutes > intent.minutes)
+      return reply('refuse', 'That dish would take longer than your requested delivery time.')
     if (intent.budget && current.price * intent.quantity > intent.budget)
       return reply('refuse', 'That quantity exceeds your requested total.')
     if (
@@ -182,17 +199,25 @@ async function turn(db, user, text, state, call, emit, config) {
     })
   } else {
     const swap = intent.action === 'swap'
-    if (swap) intent.quantity = current.quantity
-    if (!swap && cart.items.length)
+    if (swap && !resume) intent.quantity = current.quantity
+    if (!swap && cart.items.length) {
+      if (cart.items.length !== 1)
+        return reply('clarify', 'There are several dishes in your cart. Please review or clear it before switching dishes.')
+      state.pendingSwap = { intent, id: current.dish_id, quantity: current.quantity }
+      const label = [intent.spice === 'hot' ? 'spicy' : intent.spice === 'mild' ? 'mild' : '',
+        intent.dish || intent.cuisine || 'matching dish'].filter(Boolean).join(' ')
       return reply(
         'clarify',
-        'There is already food in your cart. Would you like to review it, swap the dish, or clear the cart?',
+        'Your cart has ' + current.quantity + ' × ' + current.name +
+          '. Reply “swap” to replace it with ' + intent.quantity + ' × ' + label +
+          ', “review cart” to keep it, or “clear cart”.',
       )
+    }
     const filters = {}
     if (intent.dish) filters.q = intent.dish
     if (intent.cuisine) filters.cuisine = intent.cuisine
-    if (intent.budget)
-      filters.max_price = Math.floor(intent.budget / intent.quantity)
+    // Search returns the lower of the requested total and the profile budget.
+    if (intent.budget) filters.max_price = intent.budget
     if (intent.minutes) filters.max_eta = intent.minutes
     if (['jain', 'veg'].includes(intent.diet)) filters.veg = true
     if (intent.spice === 'hot') filters.min_spice = 4
@@ -209,7 +234,7 @@ async function turn(db, user, text, state, call, emit, config) {
     }
     const search = await call('search_restaurants', filters)
     if (search.warning) return reply('refuse', search.warning)
-    if (filters.max_price === undefined && intent.quantity > 1)
+    if (intent.quantity > 1)
       filters.max_price = Math.floor(search.max_price / intent.quantity)
     if (intent.restaurant)
       search.restaurants = search.restaurants.filter(
@@ -222,6 +247,7 @@ async function turn(db, user, text, state, call, emit, config) {
         .filter(
           (d) =>
             d.id !== current?.dish_id &&
+            (!intent.dish || d.name.toLowerCase().includes(intent.dish.toLowerCase())) &&
             compatible(d, intent.diet || 'nonveg', intent.avoid) &&
             d.price * intent.quantity <= search.max_price &&
             (!intent.budget || d.price * intent.quantity <= intent.budget),
@@ -248,7 +274,9 @@ async function turn(db, user, text, state, call, emit, config) {
     })
   }
   state.intent = intent
-  return showPreview(await call('preview_order'), state)
+  const preview = await call('preview_order')
+  state.dishId = preview.items[0]?.dish_id
+  return showPreview(preview, state)
 }
 
 export function chatRouter(

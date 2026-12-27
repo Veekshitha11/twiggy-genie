@@ -6,7 +6,7 @@ if (live && !process.env.GEMINI_API_KEY)
   throw Error('Set GEMINI_API_KEY in .env')
 const lab = await fixture(
   live
-    ? { key: process.env.GEMINI_API_KEY, model: 'gemini-2.5-flash-lite' }
+    ? { key: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite' }
     : {},
 )
 const rows = []
@@ -77,7 +77,9 @@ try {
       input: usage?.input ?? 0,
       output: usage?.output ?? 0,
     }
-    row.fallbackReason = events.find((e) => e.type === 'engine')?.reason
+    const engine = events.find(e => e.type === 'engine')
+    row.fallbackReason = engine?.reason
+    row.cooldown = engine?.cooldown
     rows.push(row)
     console.log(JSON.stringify(row))
   }
@@ -85,6 +87,11 @@ try {
   console.log(
     JSON.stringify({
       cases: rows.length,
+      fallbackReasons: rows.reduce((counts, row) => {
+        if (row.fallbackReason) counts[row.fallbackReason] = (counts[row.fallbackReason] || 0) + 1
+        return counts
+      }, {}),
+      skippedDuringCooldown: rows.filter(row => row.cooldown).length,
       distinct: new Set(intents.map((i) => i.text)).size,
       success: sum('ok'),
       violations: sum('violation'),

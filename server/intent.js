@@ -56,7 +56,7 @@ function local(text) {
     .replace(/\bbina\b/g, 'without')
   const swap = /\b(swap|replace|less spicy|kam teekha)\b/.test(t)
   const qty = t.match(
-    /(?:make it |for |order |^)(\d+|one|two|three|four|five|ten|ek|do|teen)\b/,
+    /(?:make it |for |order |mujhe |^)(\d+|one|two|three|four|five|ten|ek|do|teen)\b/,
   )?.[1]
   const quantity = digits[qty] ?? Number(qty || 1)
   const budget = t
@@ -93,7 +93,14 @@ function local(text) {
     if (!['spice', 'spicy', 'onion', 'garlic'].includes(term)) avoid.push(term)
     else if (term === 'onion' || term === 'garlic') avoid.push(term)
   }
-  const restaurant = t.match(/\bfrom\s+([^,.!?]+)/)?.[1]?.trim() || ''
+  // Capture further restrictions in lists such as "without peanuts, dairy and gluten".
+  for (const list of t.matchAll(/\b(?:without|no|avoid|allergic to|allergy to|exclude)\s+([a-z]+(?:[ _-]nuts?)?(?:(?:,\s*(?:and |or )?|\s+(?:and|or)\s+)[a-z]+(?:[ _-]nuts?)?)+)/g)) {
+    for (const label of list[1].split(/,\s*(?:and |or )?|\s+(?:and|or)\s+/).slice(1)) {
+      if (['i','my','we','please','no','without','avoid','exclude','under','below','within','in'].includes(label)) break
+      avoid.push(label)
+    }
+  }
+  const restaurant = t.match(/\bfrom\s+([^,.!?]+?)(?=\s+(?:under|below|within|for|without|in \d|up to|₹)|[,.!?]|$)/)?.[1]?.trim() || ''
   const cuisine = /dessert|sweet|meetha/.test(t)
     ? 'Desserts'
     : [
@@ -104,7 +111,8 @@ function local(text) {
         'seafood',
         'healthy',
       ].find((c) => t.includes(c)) || ''
-  const target = swap ? t.split(/\b(?:for|with)\b/).at(-1) : t
+  const food = restaurant ? t.replace('from ' + restaurant, '') : t
+  const target = swap ? food.split(/\b(?:for|with)\b/).at(-1) : food
   const dish = names.find((n) => target.includes(n)) || ''
   const action = swap
     ? 'swap'
@@ -124,6 +132,7 @@ function local(text) {
     dish,
     cuisine,
     quantity,
+    explicitQuantity: qty !== undefined,
     restaurant,
     avoid,
     diet,
@@ -134,12 +143,43 @@ function local(text) {
     minutes: minutes ? Number(minutes) : undefined,
   }
 }
+// Per router or evaluation run. Never put credentials or raw API errors in events.
+const cooldowns = new WeakMap()
+async function quotaFailure(response, config) {
+  const body = await response.json().catch(() => null)
+  const details = Array.isArray(body?.error?.details) ? body.error.details : []
+  const ids = details.flatMap(d => d.violations?.map(v => v.quotaId) ?? [])
+  const reason = ids.some(id => /PerDay/i.test(id)) ? 'daily quota exhausted'
+    : ids.some(id => /PerMinute/i.test(id)) ? 'minute rate limit' : 'quota or rate limit'
+  const retry = details.find(d => typeof d.retryDelay === 'string')?.retryDelay
+  const seconds = Number(response.headers.get('retry-after') || retry?.replace(/s$/, ''))
+  const wait = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 86400) : 60
+  cooldowns.set(config, { reason, until: Date.now() + wait * 1000 })
+  return reason
+}
+
 export async function interpret(text, emit, config) {
   const raw = local(text)
+  if (/(?:^|\b(?:order|make it|for|mujhe)\s+)(?:-\d+|\d+\.\d+)/i.test(text) ||
+      (raw.action === 'quantity' && !raw.explicitQuantity)) {
+    emit({ type: 'engine', name: 'Local' })
+    return { action: 'clarify' }
+  }
+  const parts = text.toLowerCase().split(/\s+(?:and|or|aur|plus)\s+|[,&+]/)
+  const requested = parts.filter(part =>
+    !/^\s*(?:without|no|avoid|exclude|allergic to)\b/.test(part) &&
+    (names.some(name => part.includes(name)) || /\b(?:coffee|tea|pizza|burger|soup|juice)\b/.test(part)))
+  if (requested.length > 1 && raw.action !== 'swap') {
+    emit({ type: 'engine', name: 'Local' })
+    return { action: 'clarify', multiple: true }
+  }
   let model
-  if (config.key) {
+  const cooldown = cooldowns.get(config)
+  if (config.key && cooldown?.until > Date.now()) {
+    emit({ type: 'engine', name: 'Local fallback', reason: cooldown.reason, cooldown: true })
+  } else if (config.key) {
     try {
-      const r = await fetch(
+      const r = await (config.fetch ?? fetch)(
         'https://generativelanguage.googleapis.com/v1beta/models/' +
           encodeURIComponent(config.model) +
           ':generateContent',
@@ -161,6 +201,7 @@ export async function interpret(text, emit, config) {
           }),
         },
       )
+      if (r.status === 429) throw Error(await quotaFailure(r, config))
       if (!r.ok) throw Error(String(r.status))
       const data = await r.json()
       const usage = data.usageMetadata
@@ -169,7 +210,10 @@ export async function interpret(text, emit, config) {
         input: usage?.promptTokenCount ?? 0,
         output: (usage?.totalTokenCount ?? 0) - (usage?.promptTokenCount ?? 0),
       })
-      const json = JSON.parse(data.candidates[0].content.parts[0].text)
+      const content = data.candidates?.[0]?.content?.parts?.find(p => p.text && !p.thought)?.text
+      if (!content) throw Error('missing model output')
+      const json = JSON.parse(content)
+      if (!json || Array.isArray(json) || typeof json !== 'object') throw Error('invalid intent object')
       model = schema.parse(
         Object.fromEntries(
           Object.entries(json).filter(([, value]) => value !== null),
@@ -177,14 +221,13 @@ export async function interpret(text, emit, config) {
       )
       emit({ type: 'engine', name: 'Gemini' })
     } catch (err) {
-      const reason =
-        err.message === '429'
-          ? 'quota or rate limit'
-          : err.name === 'TimeoutError'
-            ? 'timeout'
-            : /^\d{3}$/.test(err.message)
-              ? 'HTTP ' + err.message
-              : 'unavailable or invalid response'
+      let reason = 'network or service error'
+      if (err instanceof z.ZodError) reason = 'invalid intent field: ' + err.issues[0].path[0]
+      else if (err instanceof SyntaxError) reason = 'invalid JSON'
+      else if (err.name === 'TimeoutError') reason = 'timeout'
+      else if (/^\d{3}$/.test(err.message)) reason = 'HTTP ' + err.message
+      else if (['missing model output', 'invalid intent object', 'daily quota exhausted',
+        'minute rate limit', 'quota or rate limit'].includes(err.message)) reason = err.message
       emit({ type: 'engine', name: 'Local fallback', reason })
     }
   } else emit({ type: 'engine', name: 'Local' })
@@ -194,7 +237,7 @@ export async function interpret(text, emit, config) {
     if (!raw.dish) intent.dish = model.dish
     if (!raw.cuisine && !raw.dish) intent.cuisine = model.cuisine
     intent.restaurant = raw.restaurant || model.restaurant
-    if (raw.quantity === 1) intent.quantity = model.quantity
+    if (!raw.explicitQuantity) intent.quantity = model.quantity
     intent.budget = raw.budget ?? model.budget
     intent.minutes = raw.minutes ?? model.minutes
     intent.diet = raw.diet ?? model.diet
