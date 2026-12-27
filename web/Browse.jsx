@@ -15,7 +15,9 @@ export default function Browse({ profile, filter, reset, city, addDish }) {
   const [data, setData] = useState(null)
   const [extra, setExtra] = useState({})
   const [error, setError] = useState('')
-  const query = new URLSearchParams({ ...filter, ...extra }).toString()
+  const params = new URLSearchParams({ ...filter, ...extra })
+  if (!id && filter.q?.trim() && !extra.veg) params.set('show_diet_info', 'true')
+  const query = params.toString()
   useEffect(() => {
     const controller = new AbortController()
     setData(null)
@@ -166,7 +168,7 @@ export default function Browse({ profile, filter, reset, city, addDish }) {
           </div>
           {!(data.dishes ?? data.restaurants).length && (
             <p>
-              No matches.{' '}
+              {data.outside_diet ? 'No matches within your diet.' : 'No matches.'}{' '}
               <button
                 className="underline"
                 onClick={() => {
@@ -179,6 +181,26 @@ export default function Browse({ profile, filter, reset, city, addDish }) {
                 Clear search and filters
               </button>
             </p>
+          )}
+          {data.outside_diet && (
+            <section className="dietInfo" aria-labelledby="dietInfoTitle">
+              <h3 id="dietInfoTitle">Outside your dietary preferences</h3>
+              <p>
+                Your profile is set to {{ veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian' }[profile.diet]}.
+                These matches are for viewing only and can’t be added to your cart.
+              </p>
+              <div className="cards">
+                {data.outside_diet.map((dish, index) => (
+                  <article className="card" key={index}>
+                    <div>
+                      <small>{dish.category} · View only</small>
+                      <strong>{dish.name}</strong>
+                      <span>{dish.restaurant} · From ₹{dish.min_price}</span>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
           )}
         </>
       )}

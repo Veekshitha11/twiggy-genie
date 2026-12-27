@@ -68,6 +68,28 @@ test('personalized restaurant and menu endpoints', async t => {
       d.spice_level>=4 && d.eta_minutes<=10 && d.eta_minutes===d.prep_minutes+r.travel_minutes))
   }
   assert.equal((await get('/R001/menu?q=Mysore%20Masala%20Dosa&max_price=342&max_eta=10')).dishes.some(d=>d.id==='D0001'),false)
-  token = await issue({...profile,allergens:['unsupported']})
+  token = await issue({...profile,city:'Hyderabad'})
+  const info = '?show_diet_info=true&q=Chicken%20Biryani'
+  const standard = await get('?q=Chicken%20Biryani')
+  const {outside_diet, ...orderable} = await get(info)
+  assert.deepEqual(orderable, standard)
+  assert.ok(outside_diet.some(d => d.name === 'Hyderabadi Chicken Biryani'))
+  for (const d of outside_diet) {
+    assert.deepEqual(Object.keys(d).sort(), ['category','min_price','name','restaurant'])
+    assert.equal(d.category, 'Non-vegetarian')
+    assert.ok(d.min_price <= profile.budget)
+  }
+  for (const url of ['?show_diet_info=true&q=%20', info+'&veg=true',
+    info+'&max_price=1', info+'&max_eta=1', '/R004/menu'+info,
+    '/explore/Delhi?show_diet_info=true&q=Kung%20Pao%20Chicken']) {
+    assert.equal((await get(url)).outside_diet, undefined, url)
+  }
+  token = await issue({...profile,allergens:[]})
+  assert.ok((await get('/explore/Delhi?show_diet_info=true&q=Kung%20Pao%20Chicken')).outside_diet.length)
+  token = await issue({...profile,city:'Hyderabad',diet:'nonveg'})
+  assert.equal((await get(info)).outside_diet, undefined)
+  assert.ok((await get(info)).restaurants.length)
+  token = await issue({...profile,city:'Hyderabad',allergens:['unsupported']})
+  assert.equal((await get(info)).outside_diet, undefined)
   assert.equal((await get()).restaurants.length,0)
 })

@@ -111,7 +111,7 @@ export function trustedDish(d) {
   )
 }
 
-export function conflict(d, diet, avoid) {
+export function allergenConflict(d, avoid) {
   if (!avoid) return 'The catalog cannot verify all your allergens.'
   if (!Array.isArray(d.allergens) || d.allergens.some((a) => !known.has(a)))
     return 'Allergen information unavailable.'
@@ -120,6 +120,12 @@ export function conflict(d, diet, avoid) {
     (d.veg_type === 'egg' && avoid.has('egg'))
   )
     return 'This dish conflicts with your saved allergens.'
+  return null
+}
+
+export function conflict(d, diet, avoid) {
+  const problem = allergenConflict(d, avoid)
+  if (problem) return problem
   const veg = d.veg_type === 'veg' && !d.allergens.includes('egg')
   const ok =
     (diet === 'veg' && veg) ||

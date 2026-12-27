@@ -619,3 +619,29 @@ b {
     font-size: 11px;
   }
 }
+
+.dietInfo {
+  margin: 28px 0;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.dietInfo h3 {
+  font: bold 24px Georgia, serif;
+  margin-bottom: 6px;
+}
+.dietInfo p, .dietInfo .card span {
+  color: #53645a;
+  font-size: 15px;
+}
+.dietInfo .card {
+  background: #fffaf0;
+  border-color: #ecd6ad;
+}
+.dietInfo .card small {
+  display: inline-block;
+  border-radius: 20px;
+  padding: 4px 10px;
+  color: #803d09;
+  background: #ffedca;
+  font-weight: 700;
+}

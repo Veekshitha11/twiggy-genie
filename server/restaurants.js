@@ -1,4 +1,5 @@
 import {
+  allergenConflict,
   compatible,
   restrictions,
   trustedDish,
@@ -18,6 +19,7 @@ const number = (max) =>
     .optional()
 const filters = z
   .object({
+    show_diet_info: z.literal('true').optional(),
     q: z.string().trim().max(100).default(''),
     cuisine: z.string().trim().max(60).default(''),
     veg: z.enum(['true', 'false']).optional(),
@@ -76,6 +78,10 @@ export async function browse(db, userId, filters, id, previewCity) {
   if (!avoid)
     meta.warning =
       'Cannot check all profile allergens against the catalog. No dishes shown.'
+  // Only the web search opts in. Keep informational matches out of orderable results.
+  const showInfo = !id && filters.show_diet_info === 'true' && filters.q.trim() &&
+    filters.veg !== 'true' && p.diet !== 'nonveg'
+  const outsideDiet = []
   const result = []
   for (const { items, ...r } of rows) {
     if (!trustedVenue(r)) continue
@@ -86,11 +92,11 @@ export async function browse(db, userId, filters, id, previewCity) {
     const restaurantMatches = (r.name + ' ' + r.cuisine)
       .toLowerCase()
       .includes(query)
-    const dishes = (items ?? [])
+    const matches = (items ?? [])
       .filter(
         (d) =>
           trustedDish(d) &&
-          compatible(d, p.diet, avoid) &&
+          !allergenConflict(d, avoid) &&
           (filters.veg !== 'true' || d.veg_type === 'veg') &&
           r.cuisine.toLowerCase().includes(filters.cuisine.toLowerCase()) &&
           r.rating >= (filters.min_rating ?? 0) &&
@@ -101,6 +107,25 @@ export async function browse(db, userId, filters, id, previewCity) {
           (restaurantMatches || d.name.toLowerCase().includes(query)),
       )
       .map((d) => ({ ...d, eta_minutes: d.prep_minutes + travel }))
+    const dishes = matches.filter(d => compatible(d, p.diet, avoid))
+    if (showInfo) {
+      const summary = new Map()
+      for (const d of matches) {
+        if (!d.name.toLowerCase().includes(query) || dishes.includes(d)) continue
+        const name = d.name.replace(/ \((Regular|Large|Combo|Special)\)$/i, '')
+        const key = JSON.stringify([name, d.veg_type, d.allergens.includes('egg')])
+        const previous = summary.get(key)
+        if (!previous || previous.min_price > d.price) {
+          summary.set(key, {
+            name, restaurant: r.name, min_price: d.price,
+            category: d.veg_type === 'nonveg' ? 'Non-vegetarian'
+              : d.veg_type === 'egg' || d.allergens.includes('egg') ? 'Contains egg'
+              : 'Not marked Jain-friendly',
+          })
+        }
+      }
+      outsideDiet.push(...summary.values())
+    }
     const info = {
       ...r,
       distance_km: Number(km.toFixed(2)),
@@ -115,6 +140,7 @@ export async function browse(db, userId, filters, id, previewCity) {
         fastest_eta: Math.min(...dishes.map((d) => d.eta_minutes)),
       })
   }
+  if (showInfo && outsideDiet.length) meta.outside_diet = outsideDiet
   return id ? null : { ...meta, restaurants: result }
 }
 

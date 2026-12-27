@@ -74,6 +74,10 @@ test('cart guardrails, confirmation binding, ownership and cancellation', async 
   token = a
   for (const dish_id of ['D0002', 'D0003', 'D0301', 'D0501'])
     await call('/cart/items', { dish_id }, 409)
+  token = (await call('/eval/token', { ...profile, city: 'Hyderabad' })).token
+  const rejected = await call('/cart/items', { dish_id: 'D0083' }, 409)
+  assert.match(rejected.error, /saved diet/)
+  token = a
   const dish_id = 'D0001'
   await call('/cart/items', { dish_id, quantity: -1 }, 400)
   await call('/cart/items', { dish_id, quantity: 9 }, 409)
