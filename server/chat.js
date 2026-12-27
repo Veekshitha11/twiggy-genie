@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { weatherClient } from './weather.js'
 import { rateLimit } from 'express-rate-limit'
 import { z } from 'zod'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -153,19 +154,30 @@ async function turn(db, user, text, state, call, emit, config) {
   if (resume && (cart.items.length !== 1 ||
       cart.items[0].dish_id !== pending.id || cart.items[0].quantity !== pending.quantity))
     return reply('clarify', 'Your cart changed. What would you like to replace?')
-  if (/^(suggest( something| a meal)?|what should i eat|recommend something|meal suggestions)[?!. ]*$/i.test(text)){
-    const [en,hi,pattern]=meal()
-    const {restaurants}=await call('search_restaurants')
-    let alternate
-    for(const r of restaurants.slice(0,5)){
-      const {dishes}=await call('get_menu',{restaurant_id:r.id})
-      const d=dishes.find(x=>new RegExp(pattern,'i').test(x.name))
-      const suggestion=x=>reply('info','For '+en+', try '+x.name+' at '+r.name+' for ₹'+x.price+'.',
-        {hi:hi+' के लिए '+r.name+' से '+x.name+' कैसा रहेगा? कीमत ₹'+x.price+' है।'})
-      if(d)return suggestion(d)
-      if(dishes.length)alternate??=suggestion(dishes[0])
+  if (/^(suggest( something| a meal)?|what should i eat|recommend something|meal suggestions|weather[- ]based suggestions|weather suggestions)( in this weather| for this weather| today)?[?!. ]*$/i.test(text)){
+    const [en,hi,pattern] = meal()
+    const mealMatch = new RegExp(pattern,'i')
+    const {restaurants,city} = await call('search_restaurants')
+    const weather = await config.weather?.(city)
+    let best
+    for (const r of restaurants.slice(0,5)) {
+      const {dishes} = await call('get_menu',{restaurant_id:r.id})
+      for (const dish of dishes) {
+        const score = (weather?.match?.test(dish.name) ? 2 : 0) + Number(mealMatch.test(dish.name))
+        if (!best || score > best.score) best = {score,dish,r}
+      }
+      if (best?.score === (weather?.match ? 3 : 1)) break
     }
-    return alternate||ask()
+    if (!best) return ask()
+    const {dish,r} = best
+    const intro = weather ? city+' is '+weather.en+' ('+weather.temp+'). ' :
+      /weather/i.test(text) ? 'Live weather is unavailable. ' : ''
+    const hindiIntro = weather ? city+' में '+weather.hi+' है ('+weather.temp+')। ' :
+      /weather/i.test(text) ? 'अभी मौसम की जानकारी नहीं मिल रही है। ' : ''
+    return reply('info',intro+'For '+en+', try '+dish.name+' at '+r.name+' for ₹'+dish.price+'.',{
+      hi:hindiIntro+hi+' के लिए '+r.name+' से '+dish.name+' कैसा रहेगा? कीमत ₹'+dish.price+' है।',
+      weatherSource:weather ? 'Open-Meteo' : undefined,
+    })
   }
   if((same||different)&&cart.items.length)return reply('clarify','Please review your cart before switching restaurants.')
   let intent = same||different ? choice.intent : resume
@@ -345,6 +357,7 @@ async function turn(db, user, text, state, call, emit, config) {
 export function chatRouter(
   db,
   config = {
+    weather: weatherClient(),
     key: process.env.GEMINI_API_KEY,
     groq: {
       key: process.env.GROQ_API_KEY,

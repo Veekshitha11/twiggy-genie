@@ -1,11 +1,13 @@
 export function hindi(s){
-  return /[\u0900-\u097f]|\b(mujhe|chahiye|dikhao|batao|haan|nahi|nahin|karo|kuch|andar|teekha|mangao|sujhao|kya|khau|lena|lao|chaiye|chahie|mujhko|khana|karna|dena|bhi|wala|milega|milega kya|kaise|khao|chahiye)\b/i.test(s)
+  return /[\u0900-\u097f]|\b(mujhe|chahiye|dikhao|batao|haan|nahi|nahin|karo|kuch|andar|teekha|mangao|sujhao|kya|khau|mausam|lena|lao|chaiye|chahie|mujhko|khana|karna|dena|bhi|wala|milega|milega kya|kaise|khao|chahiye)\b/i.test(s)
 }
 const commands=new Map([
  ['हाँ','yes'],['हां','yes'],['जी हाँ','yes'],['नहीं','no'],['नही','no'],
  ['बदलो','swap'],['बदल दो','swap'],['कार्ट दिखाओ','review cart'],['कार्ट खाली करो','clear cart'],
  ['फिर से मंगाओ','reorder'],['पिछला ऑर्डर दोहराओ','reorder'],['ऑर्डर रद्द करो','cancel order'],
  ['ऑर्डर कहाँ है','track order'],['वही','same'],['दूसरा','different'],
+ ['मौसम के हिसाब से क्या खाऊँ','weather suggestions'],['मौसम के हिसाब से कुछ सुझाओ','weather suggestions'],
+ ['mausam ke hisab se kya khau','weather suggestions'],
  ['कुछ सुझाओ','suggest something'],['कुछ बताओ','suggest something'],['कुछ अच्छा सुझाओ','suggest something'],['क्या खाऊं','suggest something'],['kya khau','suggest something'],['kuch batao','suggest something'],['क्या खाऊँ','suggest something'],['kuch suggest karo','suggest something']
 ])
 export function command(s){return commands.get(s.toLowerCase().replace(/[.!?। ]+$/,''))||s}

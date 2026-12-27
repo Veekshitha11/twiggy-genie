@@ -26,7 +26,7 @@ function examples() {
         : hour < 19
           ? 'Street food under ₹250'
           : 'Mild dinner under ₹400'
-  return ['Suggest something', meal, 'Spicy veg under ₹300', 'My usual', 'Track order']
+  return ['Weather suggestions', meal, 'Spicy veg under ₹300', 'My usual', 'Track order']
 }
 const describe = {
   search_restaurants: 'Finding restaurants',
@@ -413,6 +413,7 @@ export default function Genie({ city, sync }) {
                 )}
                 {t.result?.cart && <Bill cart={t.result.cart} hi={t.result.lang==='hi'} />}
                 {t.result?.order && open && <Tracker order={t.result.order} />}
+                {t.result?.weatherSource && <small><a href="https://open-meteo.com/" target="_blank" rel="noreferrer">{t.result.lang==='hi'?'मौसम':'Weather'} · Open-Meteo</a></small>}
                 <p aria-live="polite">
                   {t.answer || describe[t.tools.at(-1)] || 'Thinking…'}
                 </p>
